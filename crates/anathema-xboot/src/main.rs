@@ -53,7 +53,7 @@ mod uefi_app {
     };
     use core::fmt::Write;
     use anathema_xboot::patches::{
-        apply_dyn_patch_in_buf, apply_patch_in_buf, cpuid_family_model, intel_needs_cpuid_spoof, amd_topology, amd_topology_patches, AmdTopology, build_amd_cpuid_spoof_cave, patch_analytics_hub, patch_jmp_rel32, patch_pci_10bit_tags, patch_xhci_intx, patch_xhci_write64_split,
+        apply_dyn_patch_in_buf, apply_patch_in_buf, cpuid_family_model, intel_needs_cpuid_spoof, amd_topology, amd_topology_patches, AmdTopology, build_amd_cpuid_spoof_cave, patch_analytics_hub, patch_jmp_rel32, patch_pci_10bit_tags, patch_xhci_intx, patch_xhci_read64_split, patch_xhci_write64_split,
         commpage_enter_blob_fits, loadkexts_blob_fits, patch_tsc_ratio_site,
         relocate_marker_cave_in_place, relocate_placeholder, COMMPAGE_ENTER_PLACEHOLDER,
         LOADKEXTS_PLACEHOLDER, MARKER_CAVE_MAX, qtn_wait_ms, write_qtn_mailbox, Patch, PatchOutcome, AMD_BACK_PA, AMD_CAVE_PA, AMD_PATCHES,
@@ -2473,9 +2473,13 @@ mod uefi_app {
         }
         print!("{}", kext_note);
         // an Intel xHCI freezes the machine on the 64-bit register writes of AppleUSBXHCI: write them as two 32-bit halves
+        // an Intel xHCI freezes the machine on the 64-bit register writes of AppleUSBXHCI and answers its 64-bit reads with junk: do both as
+        // two 32-bit halves
         if intel_xhci {
             let n = patch_xhci_write64_split(&mut kext_blob);
             println!("xhci: {} call(s) of the driver's 64-bit register write now write two 32-bit halves", n);
+            let n = patch_xhci_read64_split(&mut kext_blob);
+            println!("xhci: {} call(s) of the driver's 64-bit register read now read two 32-bit halves", n);
         }
         let xkc = parse_xkc_header(&kext_blob);
         // misaligned sse accesses of programs (ssealign.rs): only if the collection has the kext that carries them out
