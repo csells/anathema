@@ -3,7 +3,7 @@ use anathema_xboot::acpi::{
 };
 use anathema_xboot::macho::KBASE;
 use anathema_xboot::patches::{
-    apply_patch_in_buf, build_amd_cpuid_spoof_cave, cpuid_family_model, intel_needs_cpuid_spoof, commpage_enter_blob_fits, loadkexts_blob_fits,
+    apply_patch_in_buf, build_amd_cpuid_spoof_cave, cpuid_family_model, intel_needs_cpuid_spoof, intel_topology_is_uneven, uneven_intel_topology_patches, UNKNOWN_INTEL_SITES, commpage_enter_blob_fits, loadkexts_blob_fits,
     patch_analytics_hub, patch_jmp_rel32, patch_pci_10bit_tags, patch_tsc_ratio_site, patch_xhci_intx, patch_xhci_read64_split, patch_xhci_write64_split, prepare_commpage_enter_blob,
     prepare_loadkexts_blob, relocate_marker_cave, relocate_marker_cave_in_place, relocate_placeholder, Patch,
     PatchOutcome, AMD_PATCHES, AMFI_STANDIN_PATCHES, COMMPAGE_ENTER_PLACEHOLDER, CSR_INTERNAL_PATCHES,
@@ -397,6 +397,20 @@ fn relocates_stub_blobs_amd_cpuid_cave_and_markers() {
     assert!(!intel_needs_cpuid_spoof(0x0003_06c3)); // haswell
     assert!(!intel_needs_cpuid_spoof(0x0005_06e3)); // i7-6700, skylake
     assert!(!intel_needs_cpuid_spoof(0x000a_0655)); // comet lake
+
+    assert!(intel_needs_cpuid_spoof(0x000a_06a4)); // core ultra 7 165h, meteor lake
+
+    // the kernel panics where cores differ in their threads (msr 0x35: cores << 16 | threads)
+    assert!(intel_topology_is_uneven(16 << 16 | 22)); // core ultra 7 165h
+    assert!(intel_topology_is_uneven(6 << 16 | 8)); // core 3 100u
+    assert!(!intel_topology_is_uneven(4 << 16 | 8)); // i3-12100, performance cores only
+    assert!(!intel_topology_is_uneven(24 << 16 | 24)); // no second threads
+    assert!(!intel_topology_is_uneven(0)); // a vm: the kernel takes one of each
+    // the sites are in the amd set, and the counts it is told instead are one core with one thread
+    assert!(UNKNOWN_INTEL_SITES.iter().all(|va| AMD_PATCHES.iter().any(|p| p.va == *va)));
+    let topo = uneven_intel_topology_patches();
+    assert_eq!(topo.len(), 3);
+    assert_eq!(topo.iter().filter(|p| p.replace.starts_with(&[0xb8, 1, 0, 1, 0])).count(), 2);
 
     // Early marker cave relocations
     assert!(relocate_marker_cave(&[0u8; 161], 0xe000_0000, 1024, LOG_PA).is_none());

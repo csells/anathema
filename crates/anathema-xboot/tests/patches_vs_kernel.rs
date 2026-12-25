@@ -13,7 +13,7 @@
 
 use anathema_xboot::macho::{find_symbols, parse_kernel, rd32, rd64, KBASE};
 use anathema_xboot::patches::{
-    amd_topology, amd_topology_patches, apply_dyn_patch_in_buf, apply_patch_in_buf, patch_tsc_ratio_site, Patch, PatchOutcome, AMD_CAVE_PA, AMD_PATCHES, AMFI_STANDIN_PATCHES,
+    amd_topology, amd_topology_patches, uneven_intel_topology_patches, UNKNOWN_INTEL_SITES, apply_dyn_patch_in_buf, apply_patch_in_buf, patch_tsc_ratio_site, Patch, PatchOutcome, AMD_CAVE_PA, AMD_PATCHES, AMFI_STANDIN_PATCHES,
     CP2_PA, CP_INIT_PA, CP_PA, CP_TEXT_INIT_PA, CSR_INTERNAL_PATCHES, DEBUG_BUF_BASE_PA, DEBUG_BUF_INIT_VA,
     EARLY_VM_PATCHES, FIXED_LOCATOR_PA, KEXTD_BUSY_PATCHES, KPUTC_CAVE_PA, KPUTC_SITE_BYTES, KPUTC_SITE_PA,
     LOAD_INIT_PA, MARKER_MAGIC, MSGBUF_PA, MSG_MAGIC, NOKEXT_PATCHES, PE_KPUTC_PA, TSC_RATIO_SITE_PA, VM_MAP_EXEC_PA,
@@ -386,6 +386,24 @@ fn amd_topology_patches_apply_after_the_static_ones() {
         let r = apply_dyn_patch_in_buf(&mut img[..], KBASE, &pt);
         assert_eq!(r, PatchOutcome::Applied, "{:#x} {}", pt.va, pt.why);
     }
+}
+
+/// what an intel cpu newer than comet lake gets: its patches apply, and it still reads its caches from leaf 4
+#[test]
+fn unknown_intel_patches_apply_and_keep_leaf_4() {
+    let Some(mut img) = kernel_image() else { return };
+    let before = img.clone();
+    for va in UNKNOWN_INTEL_SITES {
+        let pt = AMD_PATCHES.iter().find(|p| p.va == va).unwrap();
+        assert_eq!(apply_patch_in_buf(&mut img[..], KBASE, pt), PatchOutcome::Applied, "{va:#x} {}", pt.why);
+    }
+    let topo = uneven_intel_topology_patches();
+    assert_eq!(topo.len(), 3);
+    for pt in &topo {
+        assert_eq!(apply_dyn_patch_in_buf(&mut img[..], KBASE, pt), PatchOutcome::Applied, "{:#x} {}", pt.va, pt.why);
+    }
+    // cpuid_set_cache_info whole
+    assert_eq!(img[0x3e_8900..0x3e_8b00], before[0x3e_8900..0x3e_8b00]);
 }
 
 /// The AMFI stand-in and AnathemaAMFI's MAC policy fill interface slots by offset, so the offsets must be the ones

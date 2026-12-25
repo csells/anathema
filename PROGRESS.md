@@ -75,6 +75,10 @@ These were in the status table before. They have been tried in QEMU and on the m
 
 Newest first. One line per milestone, finding or fix, with the date. Link commits or pull requests where you can.
 
+### 2026-12-25
+
+- Intel processors newer than Comet Lake whose cores differ in their threads (branch agent/core-ultra-boot): the kernel takes thread count / core count as the threads of every core, so with 16 cores and 22 threads (Core Ultra 7 165H) it expects 16 processors, finds 22 in the MADT and panics in `x86_validate_topology`, with `cpus=1` as well. The loader now tells it of one core with one thread there and skips the check, and leaves Haswell's power management (xcpm) off on every Intel processor the kernel does not know. **SECURITY: this relaxes a check.** The kernel's setup of its MDS and TAA workarounds is skipped on those processors, as it is on AMD. QEMU (TCG, Meteor Lake's model number, a processor count that does not match, flat topology asked for with `\anathema\xamdflat`): the old loader panics with "4 threads but 3 registered from MADT", the new one gets to "Still waiting for root device", also with 22 processors and `cpus=1`, `2` and `4`. No system volume in these runs, and no real processor of this kind yet.
+
 ### 2026-12-24
 
 - **SECURITY: this tightens checks** of the build scripts (branch agent/pipe-checks). Six checks that must stop a build or a USB write could let a bad input through: `list | grep -q X` under `pipefail` ends the program that writes the list, and the match then counts as "not found". They look for unresolved symbols in the kext collection, an active line in the stick's `cmdline.txt`, a drive in use as mounted or swap, and a volume still mounted in a folder about to be deleted. They read the whole list first now, and the link report names every unresolved symbol with every kext that wants it (before: 40 symbols, three kexts each). `test_pipe_checks.sh` (in CI) gives each check a bad input 300 times: 300 refused, 0 to 4 with the old lines. No image was built from main with it yet.

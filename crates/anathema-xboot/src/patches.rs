@@ -311,6 +311,35 @@ pub fn amd_topology_patches(t: &AmdTopology) -> Vec<DynPatch> {
     ]
 }
 
+/// The sites of `AMD_PATCHES` that an Intel cpu the kernel does not know (`intel_needs_cpuid_spoof`) needs as well. The rest
+/// of that list is for AMD's own cpuid leaves and MSRs and must not reach an Intel cpu: with leaf 0x8000001d in place of 4
+/// it finds no cache at all.
+/// This relaxes a security measure, as on AMD: without the mitigation setup the kernel does not switch on its software
+/// workarounds for MDS and TAA, whether or not the processor is affected.
+pub const UNKNOWN_INTEL_SITES: [u64; 5] = [
+    0xffff_ff80_003e_8200, // cpuid mitigation setup
+    0xffff_ff80_0041_e020, // xcpm_bootstrap: it would run a haswell's power management
+    0xffff_ff80_0041_eb00, // xcpm_init
+    0xffff_ff80_0040_3b55, // tsc_init: rdmsr 0x194, a haswell's
+    0xffff_ff80_0040_3b5e, // tsc_init: rdmsr 0xce. the loader writes the ratio itself
+];
+
+/// Whether the kernel's `x86_validate_topology` would panic on what MSR_CORE_THREAD_COUNT (0x35) says. The kernel takes
+/// thread count / core count as the threads of every core. Where only some cores have two threads that is wrong: 16 cores
+/// with 22 threads (Core Ultra 7 165H) make 1, so it expects 16 processors and finds 22 in the MADT. `cpus=1` does not
+/// help: every processor in the table counts.
+pub fn intel_topology_is_uneven(msr_35: u64) -> bool {
+    let (cores, threads) = ((msr_35 >> 16) as u32 & 0xffff, msr_35 as u32 & 0xffff);
+    cores != 0 && threads % cores != 0
+}
+
+/// The counts for such a cpu: one core with one thread, and no check. Cache sharing stays what cpuid leaf 4 says, which
+/// Intel has.
+pub fn uneven_intel_topology_patches() -> Vec<DynPatch> {
+    const SITES: [u64; 3] = [0xffff_ff80_003e_7e84, 0xffff_ff80_003e_7ea0, 0xffff_ff80_003e_b9f0];
+    amd_topology_patches(&AmdTopology::FLAT).into_iter().filter(|p| SITES.contains(&p.va)).collect()
+}
+
 // used only when no corecrypto image (xkc.bin) is staged
 pub const NOKEXT_PATCHES: &[Patch] = &[Patch {
     va: 0xffff_ff80_00b0_c73d,

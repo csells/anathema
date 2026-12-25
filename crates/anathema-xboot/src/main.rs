@@ -53,7 +53,7 @@ mod uefi_app {
     };
     use core::fmt::Write;
     use anathema_xboot::patches::{
-        apply_dyn_patch_in_buf, apply_patch_in_buf, cpuid_family_model, intel_needs_cpuid_spoof, amd_topology, amd_topology_patches, AmdTopology, build_amd_cpuid_spoof_cave, patch_analytics_hub, patch_jmp_rel32, patch_pci_10bit_tags, patch_xhci_intx, patch_xhci_read64_split, patch_xhci_write64_split,
+        apply_dyn_patch_in_buf, apply_patch_in_buf, cpuid_family_model, intel_needs_cpuid_spoof, amd_topology, amd_topology_patches, AmdTopology, build_amd_cpuid_spoof_cave, patch_analytics_hub, patch_jmp_rel32, patch_pci_10bit_tags, patch_xhci_intx, intel_topology_is_uneven, uneven_intel_topology_patches, UNKNOWN_INTEL_SITES, patch_xhci_read64_split, patch_xhci_write64_split,
         commpage_enter_blob_fits, loadkexts_blob_fits, patch_tsc_ratio_site,
         relocate_marker_cave_in_place, relocate_placeholder, COMMPAGE_ENTER_PLACEHOLDER,
         LOADKEXTS_PLACEHOLDER, MARKER_CAVE_MAX, qtn_wait_ms, write_qtn_mailbox, Patch, PatchOutcome, AMD_BACK_PA, AMD_CAVE_PA, AMD_PATCHES,
@@ -2346,7 +2346,8 @@ mod uefi_app {
         let leaf1_eax = core::arch::x86_64::__cpuid(1).eax;
         // an intel cpu the kernel's cpuid_set_cpufamily does not map (alder lake and newer). The install writes
         // \anathema\xpatch-amd on every stick, but the amd set on an intel cpu breaks the kernel's cache topology
-        // (LLCDepth -1, cpu_topology_start faults), so here only the haswell spoof is used and those files are ignored.
+        // (LLCDepth -1, cpu_topology_start faults), so here those files are ignored: such a cpu gets the haswell spoof,
+        // UNKNOWN_INTEL_SITES of the amd set and, if its cores differ, a flat topology.
         let intel_unknown = !is_amd && intel_needs_cpuid_spoof(leaf1_eax);
         let want_amd_patch = is_amd
             || (!intel_unknown
@@ -2360,9 +2361,23 @@ mod uefi_app {
         } else {
             Some(read_amd_topology())
         };
+        // the kernel reads the same msr on every intel cpu. a vm may not have it, and \anathema\xamdflat asks for the
+        // flat topology there
+        let intel_uneven = intel_unknown
+            && (fs.read(cstr16!("\\anathema\\xamdflat")).is_ok()
+                || (core::arch::x86_64::__cpuid(1).ecx >> 31 == 0
+                    && intel_topology_is_uneven(unsafe {
+                        let (lo, hi): (u32, u32);
+                        core::arch::asm!("rdmsr", in("ecx") 0x35u32, out("eax") lo, out("edx") hi, options(nomem, nostack));
+                        (hi as u64) << 32 | lo as u64
+                    })));
         // Build the vectors before ExitBootServices. The kernel patch loop
         // runs after the UEFI allocator is gone and must only borrow them.
-        let topo_patches = topo.as_ref().map(amd_topology_patches).unwrap_or_default();
+        let topo_patches = if intel_uneven {
+            uneven_intel_topology_patches()
+        } else {
+            topo.as_ref().map(amd_topology_patches).unwrap_or_default()
+        };
         if let Some(t) = topo {
             println!(
                 "amd cpu detected: {} cores, {} threads, {} threads per last level cache",
@@ -2375,8 +2390,11 @@ mod uefi_app {
             println!(
                 "cpu: family {:#x} model {:#x} (leaf1 eax {:#x}), amd={}, amd patches={}{}",
                 family, model, leaf1_eax, is_amd, want_amd_patch,
-                if want_intel_spoof { ", unknown to the kernel: spoofing haswell" } else { "" }
+                if want_intel_spoof { ", unknown to the kernel: spoofing haswell, its power management off" } else { "" }
             );
+            if intel_uneven {
+                println!("cpu: cores with different thread counts, the kernel is told of one core");
+            }
         }
         // tsc speed in units of the 100 MHz bus, measured against the firmware timer: the kernel's tsc_init
         // reads it from MSR_PLATFORM_INFO, which qemu leaves at zero and amd cpus don't have
@@ -3534,15 +3552,23 @@ mod uefi_app {
                 WORK_INTERVAL_PATCHES,
                 vm_patches(hypervisor),
                 if have_kext { empty } else { NOKEXT_PATCHES },
-                if want_amd_patch { AMD_PATCHES } else { empty },
+                if want_amd_patch || intel_unknown { AMD_PATCHES } else { empty },
             ];
             for pt in lists.iter().flat_map(|l| l.iter()) {
                 // on an intel cpu (a kvm guest with no intel power-management msrs) only the msr patches of the amd
                 // set are wanted
                 if !is_amd
+                    && !intel_unknown
                     && core::ptr::eq(*lists.last().unwrap(), AMD_PATCHES)
                     && AMD_PATCHES.iter().any(|a| core::ptr::eq(a, pt))
                     && !(pt.why.contains("msr") || pt.why.contains("xcpm"))
+                {
+                    continue;
+                }
+                // and on one the kernel does not know, only those it needs
+                if intel_unknown
+                    && AMD_PATCHES.iter().any(|a| core::ptr::eq(a, pt))
+                    && !UNKNOWN_INTEL_SITES.contains(&pt.va)
                 {
                     continue;
                 }
