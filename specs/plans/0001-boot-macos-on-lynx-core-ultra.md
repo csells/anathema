@@ -63,14 +63,25 @@ These are what got the kernel to start; they are the first deliverables to upstr
 
 ## Approach
 
-Driving toward milestone 2→4:
+Driving toward milestone 2→4. **No pre-built 27.3 root exists to reuse** (checked the
+Mac-mini build host and all thread storage; the staged `*lynx*.img` are ESP-only test
+sticks). Per Chris (2026-12-25): build it from scratch, autonomously, and deliver Wi-Fi
+and the trackpad too — see memory `lynx-macos-mission`.
 
-- **Get a 27.3 installer root onto Lynx.** Two routes to a bootable 27.3:
-  (a) the project USB-installer flow (`tools/m27/r273/usb/`, `pipeline/`), writing a
-  `stick.img` to a USB disk; or (b) present a stick image as **KVM virtual media** and
-  boot it via AMT's one-time boot menu. Prefer (b) first — no physical USB needed and
-  it reuses the staged `anathema-lynx4.img` on the KVM — then fall back to a freshly
-  built stick if that image is stale.
+- **Build a 27.3 root via the Linux pipeline** (`docs/m27-linux.md`, `TAHOE=none`,
+  `INSTALL=host`). Needs an x86_64 Linux host with `/dev/kvm` and ~170 GB free. Plan:
+  use **Lynx's own Fedora** as the builder (Core Ultra CPU, ~928 GB free on `nvme0n1`,
+  KVM, root via SSH) and land the output where it can be written to `nvme1n1`.
+  - Inputs: KDK 26C60 (have `kdk.dmg`) + macOS 26C62 `SharedSupport.dmg` (`M27_DMG=apple`
+    fetches from Apple). Pins in `pipeline/builds.conf`.
+  - **Hybrid step:** step 40 (m27aot AOT recompile) needs an `aot_rt` runtime built with
+    the **macOS SDK** — build it on the Mac mini (`m27aot --build-rt`) and pass via
+    `AOT_RT_OBJS`/`$WORK/prebuilt/rt`. Everything else runs on the Linux host.
+  - Stages: `00-preflight → 05 → 10 → 20 → 30 → 40 → 50 → 81 → 82 → 70`, then write the
+    GPT target (`82`'s `pipe273.target.qcow2`) + loader ESP (`70`) onto `nvme1n1`.
+- **Boot it on Lynx** with my Core Ultra loader on the ESP. Drive the boot via AMT
+  (pre-OS) after `sudo reboot`. This replaces the earlier "reuse a stick as KVM virtual
+  media" idea, which is unavailable (no built stick).
 - **Diagnose "Still waiting for root device."** The kernel + NVMe + APFS are up, so the
   likely causes are: `boot-uuid`/`root-matching` not resolving to the APFS volume, a
   trust-cache/signature gate, or the APFS volume role/mount. Use the loader's report
