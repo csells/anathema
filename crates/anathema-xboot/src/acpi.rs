@@ -70,6 +70,43 @@ pub fn madt_without_smt(madt: &[u8], smt_bits: u32) -> Option<(Vec<u8>, Vec<u32>
     Some((t, kept, off))
 }
 
+/// A copy of the MADT in which every x2APIC entry (type 9) that fits a local APIC entry (type 0: ID below 255, UID in
+/// one byte) is one, checksum redone, and how many of those are enabled. The kernel counts only type 0
+/// (`acpi_count_enabled_logical_processors`); firmware that starts in x2APIC mode may list no processor that way, and
+/// then the kernel panics with "max_cpus_from_firmware not yet initialized". None if nothing is to be changed or the
+/// table is malformed.
+pub fn madt_with_local_apics(madt: &[u8]) -> Option<(Vec<u8>, usize)> {
+    let rd = |o: usize| u32::from_le_bytes(madt[o..o + 4].try_into().unwrap());
+    if madt.len() < 44 || &madt[..4] != b"APIC" || rd(4) as usize != madt.len() {
+        return None;
+    }
+    let mut t = madt[..44].to_vec();
+    let mut enabled = 0;
+    let mut i = 44;
+    while i < madt.len() {
+        let len = *madt.get(i + 1)? as usize;
+        if len < 2 || i + len > madt.len() {
+            return None;
+        }
+        if (madt[i], len) == (9, 16) && rd(i + 4) < 255 && rd(i + 12) < 256 {
+            t.extend_from_slice(&[0, 8, madt[i + 12], madt[i + 4]]);
+            t.extend_from_slice(&madt[i + 8..i + 12]);
+            enabled += (rd(i + 8) & 1) as usize;
+        } else {
+            t.extend_from_slice(&madt[i..i + len]);
+        }
+        i += len;
+    }
+    if enabled == 0 {
+        return None;
+    }
+    let len = t.len() as u32;
+    t[4..8].copy_from_slice(&len.to_le_bytes());
+    t[9] = 0;
+    t[9] = acpi_sum(&t);
+    Some((t, enabled))
+}
+
 /// Points the XSDT entry that holds `old` at `new` and redoes the checksum; false if no entry holds `old`.
 pub fn xsdt_repoint(xsdt: &mut [u8], old: u64, new: u64) -> bool {
     let Some(e) = xsdt.get_mut(36..).and_then(|b| b.chunks_exact_mut(8).find(|e| u64::from_le_bytes((&**e).try_into().unwrap()) == old)) else {
