@@ -2805,6 +2805,34 @@ mod uefi_app {
             println!("{}", l);
             usb_log.push(l);
         }
+        // \anathema\xlidopen: patch the DSDT's _LID method(s) to Return(One) in place. A PC laptop's _LID reads
+        // the Embedded Controller, for which Anathema installs no ACPI region handler, so _LID aborts and macOS
+        // treats the lid as closed and disables the internal display (WindowServer then aborts in CoreDisplay
+        // before login). SECURITY: none; this only reports the lid as open.
+        if fs.read(cstr16!("\\anathema\\xlidopen")).is_ok() {
+            let note = if let Some(fadt) = acpi_find(b"FACP") {
+                let x = fadt.get(140..148).map(|b| u64::from_le_bytes(b.try_into().unwrap())).unwrap_or(0);
+                let d32 = fadt.get(40..44).map(|b| u32::from_le_bytes(b.try_into().unwrap()) as u64).unwrap_or(0);
+                let at = if x != 0 { x } else { d32 };
+                if at != 0 {
+                    let len = (unsafe { core::ptr::read_unaligned((at + 4) as *const u32) } as usize).min(0x40_0000);
+                    let dsdt = unsafe { core::slice::from_raw_parts_mut(at as *mut u8, len) };
+                    let before = anathema_xboot::acpi::first_lid_body2(dsdt);
+                    let n = anathema_xboot::acpi::patch_lid_open(dsdt);
+                    let after = anathema_xboot::acpi::first_lid_body2(dsdt);
+                    alloc::format!(
+                        "acpi: xlidopen: {} _LID method(s) set to Return(One) at dsdt={:#x} len={} body {:02x}{:02x}->{:02x}{:02x}",
+                        n, at, len, before[0], before[1], after[0], after[1]
+                    )
+                } else {
+                    String::from("acpi: xlidopen: no DSDT behind the FADT")
+                }
+            } else {
+                String::from("acpi: xlidopen: no FADT")
+            };
+            println!("{}", note);
+            usb_log.push(note);
+        }
         if fs.read(cstr16!("\\anathema\\no-usb-map")).is_ok() {
             println!("usb map: skipped, \\anathema\\no-usb-map exists");
             usb_log.push(String::from("usb map: skipped by marker"));

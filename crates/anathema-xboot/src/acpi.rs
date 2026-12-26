@@ -14,6 +14,65 @@ pub fn acpi_sum(b: &[u8]) -> u8 {
     0u8.wrapping_sub(b.iter().fold(0u8, |a, &x| a.wrapping_add(x)))
 }
 
+/// Forces every `_LID` control method in an AML table (the DSDT) to begin with `Return (One)` and fixes the
+/// table checksum. Returns how many methods it changed.
+///
+/// Why: a laptop's `_LID` reads the Embedded Controller. Anathema installs no EmbeddedControl (ACPI space 3)
+/// region handler (real Macs use the SMC, not an EC), so on a PC laptop `_LID` aborts with AE_NOT_EXIST. macOS
+/// then cannot read the lid, treats it as closed, and IOGraphics disables the only (internal) display — the
+/// framebuffer's user client fails with kIOReturnNoResources and WindowServer aborts in CoreDisplay before the
+/// login window. Making `_LID` return One (lid open) keeps the display alive. This is the classic laptop fix;
+/// it is independent of the physical lid state, which is what a headless install wants.
+///
+/// A method is matched only when its name is exactly `_LID` (a simple NameString right after MethodOp +
+/// PkgLength), so references to `\_SB.LID._LID` in other methods are left alone. The body after the inserted
+/// `Return` stays in place but is never reached.
+pub fn patch_lid_open(table: &mut [u8]) -> usize {
+    if table.len() < 36 || !(table.starts_with(b"DSDT") || table.starts_with(b"SSDT")) {
+        return 0;
+    }
+    let mut count = 0;
+    let mut i = 36;
+    while i + 8 < table.len() {
+        // MethodOp (0x14), PkgLength (1..=4 bytes), then the method NameString
+        if table[i] == 0x14 {
+            let nbytes = ((table[i + 1] >> 6) & 3) as usize;
+            let name = i + 2 + nbytes;
+            if name + 5 <= table.len() && &table[name..name + 4] == b"_LID" {
+                let body = name + 5; // NameString (4) + MethodFlags (1)
+                if body + 1 < table.len() && !(table[body] == 0xA4 && table[body + 1] == 0x01) {
+                    table[body] = 0xA4; // ReturnOp
+                    table[body + 1] = 0x01; // OneOp
+                    count += 1;
+                }
+            }
+        }
+        i += 1;
+    }
+    if count > 0 {
+        table[9] = 0;
+        table[9] = acpi_sum(table);
+    }
+    count
+}
+
+/// The first two body bytes of the first `_LID` method in a table (to verify [`patch_lid_open`] landed in memory).
+/// `[0, 0]` if no `_LID` method is present.
+pub fn first_lid_body2(table: &[u8]) -> [u8; 2] {
+    let mut i = 36;
+    while i + 8 < table.len() {
+        if table[i] == 0x14 {
+            let nbytes = ((table[i + 1] >> 6) & 3) as usize;
+            let name = i + 2 + nbytes;
+            if name + 7 <= table.len() && &table[name..name + 4] == b"_LID" {
+                return [table[name + 5], table[name + 6]];
+            }
+        }
+        i += 1;
+    }
+    [0, 0]
+}
+
 /// The tables an XSDT lists. Some firmware leaves entries at 0; Linux and ACPICA skip those too.
 pub fn xsdt_entries(xsdt: &[u8]) -> impl Iterator<Item = u64> + '_ {
     xsdt.get(36..).unwrap_or(&[]).chunks_exact(8).map(|e| u64::from_le_bytes(e.try_into().unwrap())).filter(|&a| a != 0)
@@ -360,6 +419,49 @@ pub fn xsdt_with_tables(xsdt: &[u8], tables: &[&[u8]], base: u64) -> Option<Vec<
     nx.resize(first, 0);
     nx.extend_from_slice(&body);
     Some(nx)
+}
+
+#[cfg(test)]
+mod lid_tests {
+    use super::*;
+
+    // a 36-byte DSDT header followed by `body` AML; checksum left wrong on purpose
+    fn dsdt(body: &[u8]) -> Vec<u8> {
+        let mut t = vec![0u8; 36];
+        t[..4].copy_from_slice(b"DSDT");
+        t.extend_from_slice(body);
+        let len = t.len() as u32;
+        t[4..8].copy_from_slice(&len.to_le_bytes());
+        t
+    }
+
+    #[test]
+    fn forces_lid_method_to_return_one_and_fixes_checksum() {
+        // Method (_LID, 0) { If (LEqual (ILNF, Zero)) { Return (Zero) } Return (One) }
+        // encoded head: 14 <pkglen=0x49 0x04> 5F4C4944 00 <body: A0 ... >
+        let body = [
+            0x14, 0x49, 0x04, 0x5F, 0x4C, 0x49, 0x44, 0x00, 0xA0, 0x06, 0x93, b'I', b'L', b'N', b'F', 0x00,
+        ];
+        let mut t = dsdt(&body);
+        assert_eq!(patch_lid_open(&mut t), 1);
+        // body (NameString 4 + flags 1 after the method name at offset 36+3) -> Return(One)
+        let name = 36 + 3; // MethodOp + 2 pkglen bytes
+        let b = name + 5;
+        assert_eq!(&t[b..b + 2], &[0xA4, 0x01]);
+        // checksum now valid
+        assert_eq!(t.iter().fold(0u8, |a, &x| a.wrapping_add(x)), 0);
+        // idempotent
+        assert_eq!(patch_lid_open(&mut t), 0);
+    }
+
+    #[test]
+    fn leaves_lid_references_alone_and_rejects_non_tables() {
+        // a bare reference to \_SB.LID._LID (no MethodOp) must not be patched
+        let body = [0x5C, 0x2F, 0x03, b'_', b'S', b'B', b'_', b'L', b'I', b'D', b'_', b'_', b'L', b'I', b'D'];
+        let mut t = dsdt(&body);
+        assert_eq!(patch_lid_open(&mut t), 0);
+        assert_eq!(patch_lid_open(&mut vec![0u8; 10]), 0);
+    }
 }
 
 #[cfg(test)]
