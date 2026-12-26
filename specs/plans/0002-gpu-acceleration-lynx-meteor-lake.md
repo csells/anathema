@@ -438,6 +438,12 @@ real Lynx hardware and have already gone further (live-metal kernel bring-up).
 5. anv (i915 backend) runs a compute/triangle on Lynx's GPU through the ported i915 —
    vendor WTL MIT transport patches, re-derive the `drmNmxMmap` glue, implement the four
    `'N'` ioctls + `GET_PCIINFO` + `"i915"` `DRM_IOCTL_VERSION` in the XeGfx render node.
+   - ◖ **In progress (2026-12-26):** the MIT transport (`xf86drm_xegfx.c`) + an Anathema
+     clean-room `drmNmxMmap/Munmap` **build+link clean on macOS 27** (`libdrm.2.dylib`,
+     transport symbols + IOKit present) — compile proof, not yet exercised. Off-repo at
+     `~/src/xe-userland` (diff/recipe preserved there). Remaining: x86_64 cross-build, the
+     four `'N'` ioctls + `GET_PCIINFO` + `"i915"` version in the kext, and the Mesa anv
+     build (host shader tools pin LLVM 20; mini has `llvm@22`).
 6. Display/AGDC/FB ported from ArcXe (MIT), 26C62 layouts re-derived behind the runtime
    verifier; AnathemaMetal + the fixed compositor → GPU-composited Metal desktop on Lynx.
 
