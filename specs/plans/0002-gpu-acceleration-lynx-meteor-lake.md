@@ -354,21 +354,92 @@ human. Success = i915's probe lines in the macOS kernel log pulled over Fedora S
   kext load → MMIO probe → newbus/vgapci → i915 1.6.0 + GuC 70.83.0 submission → per-engine
   requests → store-dword readback → accel claim. Captures at
   `~/src-anathema-gpu/captures/xegfx_stage{3,4,6,7}_7d55.log`.
-- **Next — userspace.** The kernel driver works; the remaining arc to a GPU-drawn desktop is
-  all userspace/compositor and multi-session: Mesa **anv** (i915 backend) over an
-  i915-ioctl-over-IOKit transport (replacing WTLIntelGfx's PolyForm Darwin libdrm),
-  **AnathemaMetal**, and wiring GPU acceleration into WindowServer (Blocker B — the compositor
-  crash) so the Lynx desktop stops rendering in software.
+- **Next — userspace (reuse-first; see "Reuse-first research" below).** The kernel driver
+  works; the remaining arc to a GPU-drawn desktop is all userspace/compositor and
+  multi-session, and most of it is **copyable from MIT/BSD sources** rather than new code:
+  Mesa **anv** (i915 backend) over the XeGfx render node using WTLIntelGfx's **MIT** transport
+  patches, the display/AGDC/compositor side ported from **ArcXe (fully MIT)**, **AnathemaMetal**
+  (already ours, MIT, device-agnostic), and the WindowServer fence-ordering fix (Blocker B) so
+  the Lynx desktop stops rendering in software.
+
+## Reuse-first research (2026-12-26)
+
+Three parallel deep-research passes (OSS compositor survey; Anathema's own GPU/compositor
+map; Mesa-anv-transport + web/forum RE) agree on a **copy, don't clone** path. The headline
+correction: WTLIntelGfx's *transport* was wrongly assumed PolyForm — it is **MIT/BSD-2** and
+directly reusable; only its Metal plugin and accel/AGDC/FB **kexts** are PolyForm
+(NullMoth-derived). Full clones were made off-repo for study (ephemeral `/tmp`; WTL also lives
+permanently at `~/src-anathema-gpu/wtl`, which is what we build XeGfx from).
+
+**Component sourcing (license-checked):**
+
+| Layer | Base | License | Action |
+|---|---|---|---|
+| anv↔i915 transport (userspace) | WTL `libdrm-xegfx.patch` (`xf86drm_xegfx.c`, ~388 lines: full dma-buf/sync_file emulation via pipe read-ends) + `mesa-xegfx.patch` (6 anv hooks) | **MIT** | vendor ~verbatim |
+| Mesa/libdrm build flags | WTL `build_mesa.sh`/`build_libdrm.sh` (`-Dvulkan-drivers=intel`, LLVM off, host-clc first) | **BSD-2** | reuse |
+| Darwin mmap glue `drmNmxMmap/Munmap` | WTL (PolyForm) | re-derive (~50 lines, struct known) | rewrite |
+| kernel map/fence helpers | WTL `xg_i915_map.c`, `xg_drm_sync.c` | **MIT** | port into XeGfx |
+| accelerator + AGDC + IOPresentment pipe | **ArcXe** `arcxe_metal.h`, `arcxe_agdc_class.h` (+ `arcxe_agdc_class_check()` runtime vtable verifier), `arcxe_pipe.h` (type-4 pipe, scanout table, `PLANE_SURF`/`PLANE_SURFLIVE` flip) | **MIT** | port; re-derive 26C62 layouts |
+| Intel framebuffer (class name must contain "Intel") | ArcXe `ArcXeIntelFramebuffer` / our `AnathemaFB`+`hw_intel.cpp` | MIT/ours | extend |
+| Metal | AnathemaMetal (already ours) | **MIT** | reuse as-is (device-agnostic) |
+| device-loss atomic-flag discipline | ArcXe `axm_vk.c`/`AXMCommands.m` (`lost` flag, Timeout-then-AccessRevoked, check-before-submit/wait) | **MIT** | copy |
+| crash/watchdog *findings* only | nullarc `BUGS.md` (B-15/B-22/B-30/B-45/B-08), WTL issues | PolyForm | study, re-implement for GuC |
+
+**The anv transport contract** XeGfx's render node must answer: report driver name `"i915"`
+from `DRM_IOCTL_VERSION` (this is what selects anv's i915 backend over xe); implement
+`GET_PCIINFO` (drm-kmod declares but doesn't implement it); `I915_GETPARAM`
+(CHIPSET_ID/REVISION/**HAS_EXEC_SOFTPIN**=true — softpin mandatory on Gen12), `I915_QUERY`,
+GEM create/context/execbuffer2/mmap_offset/wait, syncobj + prime; plus **four custom `'N'`
+ioctls** (`0x40` mmap pins GEM pages into the task via IOMemoryDescriptor, `0x41` munmap,
+`0x42`/`0x43` export/import sync_file). A kext can't `mmap(2)` or make fds — hence the custom
+ioctls and the userspace pipe-fd sync_file emulation.
+
+**Gotchas already surfaced (don't re-discover):** (1) force host-visible BOs to
+`cached_coherent` (WB snooping) — XNU keeps RAM write-back regardless of requested mode; WC
+BOs silently lose 64-byte cache lines (WTL N-238). (2) drm-kmod disables GuC
+(`#ifndef __FreeBSD__`) — force `i915_enable_guc=3` (already known from bring-up). (3) futex
+shim is **unneeded on macOS 27** (`os_sync_wait_on_address`/`wake_by_address` are native).
+(4) AGDC class size is a hard version gate — **do not hardcode 0x110**; derive for 26C62 and
+refuse to attach on mismatch (ArcXe `_class_check` / WTL `agdc-lock` branch). (5) WindowServer
+gets a read-only `/dev/dri` open and can't ioctl the node — route its ioctls to the
+accelerator's IOKit user client via `IOConnectCallScalarMethod` (MIT routing in
+`xf86drm_xegfx.c`).
+
+**Blocker B is a fence-ordering race, and repro needs no Intel hardware.** The crash class
+(`SkyLight CompositorMetal::composite → MetalContext::StartComposite → __assert_rtn`, GPU 0%
+while CPU spikes) is WindowServer scanning out a surface the GPU is still drawing because its
+flip can't be ordered after a Vulkan fence. Fix (NullMoth article + WTL `xe-zerocopy-flip`
+branch): **force a submit-wait at composite commit inside WindowServer only**
+(`commitAndWaitUntilSubmitted`), dropping per-frame pipelining there. Repro on **QEMU + Venus**
+cross-machine — so Milestone 1/2 proceed in parallel with Lynx, off the shared test box.
+
+**macOS 27 (26C62) re-derivation is the one unavoidable new chunk** (every reuse source
+targets macOS 15/26; none has booted 27): AGDC class size + the `IOGraphicsAccelerator2` vtable
+(17 pure-virtual required slots + ~84 slots ordered from our KDK 26C60's `IOAcceleratorFamily2`,
+names cross-referenced against a shipping vendor driver) via `ipsw kernel cpp`; re-verify
+IOSurface symbols; `authorizeTask` needs entitlement `com.apple.private.gpuwrangler` or the
+`agdc_entitle` boot-arg. ArcXe's runtime verifier makes a wrong guess fail safe.
+
+**Staging:** WTL issue #24 proved full stack (stages 1–7 + Metal + accelerated desktop) on our
+exact `7d55` under VFIO/QEMU passthrough — the proven, disposable-VM-compatible path; we have
+real Lynx hardware and have already gone further (live-metal kernel bring-up).
 
 ## Milestones
 
-1. Fresh compositor crash captured and root-caused (Blocker B).
-2. Compositor crash fixed; a GPU-composited desktop on any machine.
-3. Spike: shim + upstream i915 bind `7d55` and read its identity/topology on Lynx
-   under 27 (WTLIntelGfx stages 1–3).
-4. i915 GT bring-up on `7d55`: GuC loaded, a store-dword readback from i915's rings.
-5. anv (i915 backend) runs a compute/triangle on Lynx's GPU through the ported i915.
-6. AnathemaMetal + the fixed compositor: GPU-composited Metal desktop on Lynx.
+3. ✅ **DONE (2026-12-26)** — Spike: shim + upstream i915 bind `7d55` and read its
+   identity/topology on Lynx under 27 (stages 1–3 verified on real hardware).
+4. ✅ **DONE (2026-12-26)** — i915 GT bring-up on `7d55`: GuC 70.83.0 loaded, submission +
+   SLPC + RC enabled, per-engine store-dword readback (`rcs0`/`bcs0`/`ccs0`, stages 4–7
+   verified, results 1,1,1,1,1,1,1), no hang/panic.
+1. Fresh compositor crash captured and root-caused (Blocker B) — on **QEMU + Venus**
+   (no Intel hardware), signature + fence-ordering confirmed.
+2. Compositor crash fixed (commit-wait-at-composite + ArcXe device-loss discipline); a
+   GPU-composited desktop on any machine. *Parallelizable with 5, off the shared test box.*
+5. anv (i915 backend) runs a compute/triangle on Lynx's GPU through the ported i915 —
+   vendor WTL MIT transport patches, re-derive the `drmNmxMmap` glue, implement the four
+   `'N'` ioctls + `GET_PCIINFO` + `"i915"` `DRM_IOCTL_VERSION` in the XeGfx render node.
+6. Display/AGDC/FB ported from ArcXe (MIT), 26C62 layouts re-derived behind the runtime
+   verifier; AnathemaMetal + the fixed compositor → GPU-composited Metal desktop on Lynx.
 
 ## Security relaxations (running list)
 
