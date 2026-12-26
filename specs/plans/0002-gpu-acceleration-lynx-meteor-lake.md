@@ -196,9 +196,22 @@ human. Success = i915's probe lines in the macOS kernel log pulled over Fedora S
   **deferred** — score.py's includes come from drm-kmod + FreeBSD LinuxKPI + overlay;
   fetch `linux` only if the compile demands it. Link needs `~/src/xe-src/linux-firmware/
   mtl_guc_70.bin` + `LICENSE.i915` and WTLKcAbi at `~/src/kcabi`.
-- **First milestone:** `build/build_xegfx.sh` → `XeGfx.kext` compiles clean against
-  the 27 SDK (`score.log` total N/N), then links. Deps fetching now
-  (`~/src-anathema-gpu/fetch-deps.sh`).
+- **First milestone — REACHED (2026-12-26):** the full Linux i915 driver + LinuxKPI
+  shim **compiles to x86_64 objects against the macOS 27 SDK, 422/422** (drm 81, i915
+  276, ttm 11, dmabuf 7, lkpi 35, shim 11). Build host `csells-mini-m4` (M4 Mac mini,
+  macOS 27.2.1, arm64 cross-building x86_64). **Only porting fix needed:** regenerate
+  WTLIntelGfx's checked-in `shim/gen/*_if.h` from the cloned FreeBSD tree —
+  `awk -f freebsd/sys/tools/makeobjops.awk <sys/.../X_if.m> -h` for each of bus/device/
+  pci/pci_iov/pcib/backlight/fb — because their frozen copies used an older
+  `KOBJOPLOOKUP` convention than `main`'s `kobj.h`. (Deps at `~/src/xe-src`; build at
+  `~/src-anathema-gpu/wtl`.)
+- **Link — next:** `out/undefined.txt` has **111** symbols to resolve (kernel KPI like
+  `_memcpy`/`_panic`/`_nanouptime` + shim internals like `_xg_printf`).
+  `tools/kpi_split.py` sorts them against the boot kernel collection, but this arm64
+  mini has no x86_64 one. Feed it Lynx's **x86_64 27.3** exported-symbol set — from the
+  **KDK `k_26C60`** (`/home/claude/m27pipe-26C62/kdk/`) or the installed M27 volume —
+  placed under `~/abi-src/<build>/kc/` (link.sh already scans there), then link →
+  `XeGfx.kext`, then stage onto Lynx.
 
 ## Milestones
 
