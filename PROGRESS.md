@@ -17,6 +17,7 @@ Target: macOS 27.3, the final release (26C62). One row per PC. ✅ works · 🟡
 | HP ProDesk 400 G5 (Coffee Lake) | ✅ | untested | untested | ✅ | ✅ | untested | 🟡 | ✅ |
 | Ryzen 5 5500 + GTX 1650 (A520MHP) | ✅ | ✅ | ✅ | ✅ | untested | untested | 🟡 whole desktop in test starts | ✅ 12 threads |
 | HP 14" laptop (Core 3 100U, Raptor Lake) | 🟡 local build | ✅ | 🟡 software drawing, slow | untested | ➖ no port | untested | 🟡 test apps only | 🟡 `cpus=2` |
+| Lenovo ThinkPad P1 Gen 7 (Core Ultra 7 165H, Meteor Lake) | 🟡 local build | ✅ | 🟡 software, very slow | ✅ over KVM | ➖ no port | untested | ❌ software | ❌ `cpus=1` |
 
 These rows are machines with our own measurements. Reports from testers are [further down](#reported-by-testers).
 
@@ -74,6 +75,10 @@ These were in the status table before. They have been tried in QEMU and on the m
 ## Log
 
 Newest first. One line per milestone, finding or fix, with the date. Link commits or pull requests where you can.
+
+### 2026-12-26
+
+- **macOS 27.3 reached the desktop on a Core Ultra laptop for the first time (branch agent/core-ultra-boot, a ThinkPad P1 Gen 7, Core Ultra 7 165H).** 26C62 installed on the internal 512 GB SSD boots to the login window with a live clock, the account password unlocks it, and the full Finder desktop (wallpaper, menu bar, Dock) draws — seen over AMT video across two boots and a lock/unlock. It is **single-core (`cpus=1`) and very slow** (≈2 min to unlock, beach-balls on menus; raising the CPU count is the next thing to try), draws in software, and the built-in Wi-Fi and trackpad do not work. What it took on top of the merged loader work: (a) a loader `_LID → Return(One)` DSDT patch (marker `\anathema\xlidopen`) so the internal panel is not disabled — without it macOS treats the lid as closed and WindowServer aborts before login; (b) two experimental step-70 switches, `M27_FBMEM=1` (a new kext gives the boot GPU the loader's GOP framebuffer as deviceMemory, which is outside every PCI BAR, so `IOBootNDRV::fromRegistryEntry` can map it) and `M27_NODGPUFB=1` (match `IONDRVFramebuffer` to the VGA subclass only, so the outputless NVIDIA dGPU gets no framebuffer and WindowServer stops spinning on a present-but-unusable second display). **SECURITY: reaching the desktop also needed three out-of-band `xkc.bin` byte patches that relax checks — a keystore session-uid check and the ACM isTRM/isHIDRM enrollment gates — applied by hand to the deployed collection and NOT in the repo** (see [plan 0001](specs/plans/0001-boot-macos-on-lynx-core-ultra.md#security-relaxations)). Trackpad: the I2C kexts match the ELAN901C and Sensel SNSL002D, but `AppleUserHIDDrivers` crashes at launch. Wi-Fi: the chip is an Intel BE200 (`8086:272b`, Wi-Fi 7), newer than the Intel backend covers. Not pushed to `main`.
 
 ### 2026-12-25
 

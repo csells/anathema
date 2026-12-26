@@ -1,8 +1,28 @@
 # 0001 — Boot macOS 27.3 on Lynx (Core Ultra 7 165H)
 
-Status: **Active** — started 2026-12-25. Milestone 1 reached (kernel starts); the
-live blocker is milestone 2 ("Still waiting for root device"). Loader fixes live on
-branch `agent/core-ultra-boot`, not yet merged to `main`.
+Status: **Active** — started 2026-12-25; the **macOS 27.3 desktop now comes up on
+Lynx** (2026-12-26). Milestones 1–3 reached and 4 substantially: the 27.3 root is
+installed to the internal 512 GB SSD (Samsung MZVL8512, `nvme0n1`: ESP `p1`, APFS
+`p2`), boots from that internal disk, mounts its APFS root, runs launchd, reaches the
+**login window with a live clock**, accepts the account password, and draws the **full
+Finder desktop** (wallpaper, menu bar, Dock) — seen over AMT video across two boots and
+again after a lock/unlock. Evidence: AMT screenshots this session; `boot.log` +
+`kernel-prev.log` on the ESP (pulled over the stable Fedora SSH, see memory
+`lynx-autonomous-access`); `AnathemaFBMem` deviceMemory lines in the kernel log.
+
+**What it took, and what is NOT yet solved** — the desktop needs, on top of the merged
+loader work: (a) a `_LID → Return(One)` DSDT patch in the loader (this branch) so the
+internal panel is not disabled; (b) two experimental build switches, `M27_FBMEM=1`
+(give the boot GPU the GOP framebuffer as deviceMemory) and `M27_NODGPUFB=1` (keep a
+framebuffer off the outputless NVIDIA dGPU), both in step 70 on this branch; and (c)
+**three out-of-band binary patches to `xkc.bin` that relax security checks** — a
+keystore session-uid check and the ACM isTRM/isHIDRM enrollment gates (see
+[Security relaxations](#security-relaxations) and the Remainder). Those three patches
+are applied to the deployed collection by hand and are **not in the repo**. The desktop
+is also **single-core (`cpus=1`) and very slow** (≈2 min to unlock, beach-balls on
+menus); **Wi-Fi and the built-in trackpad do not work**; stability over time, sleep and
+a hands-off cold boot are untested. Loader changes live on `agent/core-ultra-boot`, not
+yet merged to `main`.
 
 ## Goal
 
@@ -14,13 +34,20 @@ plan is the first machine to change that.
 
 ## Where we are
 
-- **Kernel starts (done this session).** With the loader changes below, Lynx reaches
-  `Still waiting for root device` with all 22 processors running, Apple's NVMe driver
-  up on both SSDs, and APFS/USB enumerated. Verified from the loader's warm-reset
-  report plus a 132 KB kernel log pulled off the stick.
-- **Not yet:** the root volume is not mounted, so boot stops before userspace. No
-  login window, no desktop. Built-in keyboard/touchpad, Wi-Fi, accelerated graphics,
-  and battery/EC are all unaddressed.
+- **Desktop reached.** macOS 27.3 boots from the internal SSD to the Finder desktop,
+  on all the steps between: kernel start (22 processors), APFS root mount, launchd,
+  daemons, login window, password, desktop. Verified over AMT video.
+- **Disks (note vs the original plan).** macOS landed on `nvme0n1` (the 512 GB Samsung
+  MZVL8512): `p1` ESP, `p2` APFS. Fedora now lives on `nvme1n1` (the 1 TB Samsung 990
+  PRO). The two NVMe nodes can swap names between boots — identify by model. The ESP
+  carries the loader, `xkc.bin`, boot args (`xargs.txt`) and the `xlidopen`/`xnosmt`
+  markers; BootOrder is Fedora-first, so macOS is reached by `efibootmgr -n <macOS>`
+  then reboot, and any later reset returns to Fedora.
+- **Still broken / untested:** single-core and slow (`cpus=1`); Wi-Fi (Intel **BE200**,
+  `8086:272b`, Wi-Fi 7 — newer than our Intel driver covers); the built-in trackpad
+  (I2C ELAN901C `04f3:413b` + Sensel SNSL002D `2c2f:002d` — the kexts match, but
+  `AppleUserHIDDrivers` crashes at launch); graphics acceleration (software
+  compositing only); battery/EC; sleep; long-run stability; a hands-off cold boot.
 
 ## Environment and control (how work happens)
 
@@ -45,23 +72,73 @@ These are what got the kernel to start; they are the first deliverables to upstr
 | Start Intel CPUs whose cores differ in thread count | `443ea822` | 16 cores / 22 threads trips `x86_validate_topology`. Loader applies a Haswell spoof + flat topology (relaxes MDS/TAA setup — a disclosed security relaxation). |
 | xHCI 64-bit register reads/writes as two 32-bit halves on Intel | `7b67d06c`, `96beef4c` | Meteor Lake xHCI controllers mishandle 64-bit MMIO. |
 | Halt and reset Intel xHCIs before the kernel starts | `ae222d36` | Hand the controller to the kernel in a known state. |
+| Force `_LID` to `Return (One)` in the DSDT (marker `\anathema\xlidopen`) | this branch | A PC laptop's `_LID` reads the Embedded Controller, for which we install no ACPI region handler, so it aborts; macOS then treats the lid as closed and disables the only (internal) display, and WindowServer aborts before login. `acpi::patch_lid_open`, called from `main.rs`. No security relaxation. |
 
 ## Milestones (acceptance = booted it and saw it)
 
-1. **✅ Kernel starts on Core Ultra.** Evidence: commits above; warm-reset report +
+1. **✅ Kernel starts on Core Ultra.** Evidence: commits below; warm-reset report +
    kernel log on the stick; `docs/hardware.md` row.
-2. **Root device mounts / userspace begins.** Boot a real 27.3 root on Lynx and get
-   past `Still waiting for root device` into launchd. Acceptance: see launchd/early
-   boot past root, captured from a console or log.
-3. **Login window, then desktop.** Reach the macOS login window, log in, and see
-   Finder + Dock. Acceptance: a screenshot of the login window and of the desktop.
-4. **Installed to `nvme1n1`.** macOS 27.3 installed to the internal SSD and booting
-   from it without the installer stick. Acceptance: a cold boot from `nvme1n1` to the
-   desktop with the stick removed.
-5. **(Stretch) Device support.** Built-in keyboard/touchpad, Wi-Fi, accelerated
-   graphics, and battery/EC. Each tracked as its own row in PROGRESS.md when it works.
+2. **✅ Root device mounts / userspace begins.** APFS root on `nvme0n1p2` mounts,
+   `/sbin/launchd` runs as pid 1, daemons start. Evidence: `boot.log` + `kernel-prev.log`.
+3. **✅ Login window, then desktop.** Login window with a live clock; the account
+   password unlocks; Finder, menu bar and Dock draw. Evidence: AMT screenshots this
+   session (two boots + a lock/unlock). Needed the `_LID`, `M27_FBMEM` and
+   `M27_NODGPUFB` changes on this branch plus the three out-of-band `xkc.bin` patches.
+4. **🟡 Installed to the internal SSD.** 27.3 is installed to `nvme0n1` and boots from
+   that internal disk (no stick). **Not yet** a hands-off cold boot: BootOrder is
+   Fedora-first, so macOS is selected with `efibootmgr -n` then reboot. Acceptance
+   still open: a cold boot straight to the desktop with no Fedora-side trigger.
+5. **Device support (open).** Each tracked as its own PROGRESS.md row when it works.
+   - **Keyboard:** 🟡 PS/2 keyboard + TrackPoint kexts attach (`AnathemaPS2`); typing
+     over the KVM reached the desktop, built-in keys not separately confirmed.
+   - **Trackpad:** ❌ I2C kexts match (`AnathemaI2CHID`: ELAN901C, Sensel SNSL002D) but
+     `AppleUserHIDDrivers` crashes at launch (SIGBUS in the recompiled dyld init).
+   - **Wi-Fi:** ❌ chip is Intel **BE200** (`8086:272b`, Wi-Fi 7); the Intel backend
+     stops at AX210/AX211 (gen3/MLD), so BE200 needs new driver work.
+   - **Accelerated graphics, battery/EC, sleep:** ❌ / untested.
+   - **Speed:** ❌ runs `cpus=1`; raising the CPU count is the first thing to try.
+
+## Remainder (open work carried forward)
+
+- **Make the desktop usable:** boot with more than one CPU (`cpus=`) and measure; the
+  single-core run is the likely cause of the ~2-minute unlock and the beach-balls.
+- **Fold the three security-relaxing `xkc.bin` patches into the tree** (see below) or
+  replace them with a cleaner mechanism (loader verified-byte-patch, or the trust-cache
+  / keystore work) so a built collection reaches the desktop without a hand patch.
+- **Narrow `AnathemaFBMem` to the Intel iGPU (vendor `0x8086`).** The booted build
+  still lets the kext act on the NVIDIA dGPU (`0x10de`) — leftover from an experiment,
+  not needed once `M27_NODGPUFB=1` keeps a framebuffer off that GPU.
+- **`AnathemaFBMem` is Lynx-specific:** the framebuffer base (`0x80800000`) is hard
+  coded; read it from the loader's GOP record before this helps another PC.
+- **Trackpad:** find why `AppleUserHIDDrivers` crashes at launch (recompiled userspace
+  dyld init, `__os_security_config_init`), the same class of m27aot launch crash tracked
+  elsewhere.
+- **Wi-Fi:** a BE200 backend, or confirm whether an AX-class M.2 card is an option.
+- **A hands-off cold boot**, sleep/wake, and a long-run stability check.
+- **`AnathemaFBMem` lives in `tools/m27/kext-local/`,** not the drivers submodule; it
+  needs a pull request to `summythq/anathema-drivers` and a new pin before release.
+
+## Security relaxations
+
+Per the repo's hard line 5, the changes that relax a security check:
+
+- **`xkc.bin` binary patches (out-of-band, NOT in the repo).** Reaching the desktop
+  needed three byte patches to the deployed kext collection: a keystore session-uid
+  check and the ACM `isTRM`/`isHIDRM` enrollment gates, each forced to pass. They are
+  applied by hand to the ESP copy. They must be disclosed wherever they land in the
+  tree.
+- **MDS/TAA setup skipped** on Intel processors the kernel does not know — already
+  disclosed in commit `443ea822` and in PROGRESS.md.
+- **`_LID → Return(One)` (this branch): no security relaxation.** It only reports the
+  lid as open; stated in the code and commit.
 
 ## Approach
+
+> **Update 2026-12-26:** milestones 2–3 are done — the root mounts and the desktop
+> comes up. The build route below is the one that produced the installed system; the
+> live work has moved to the Remainder above (make it usable, fold in the patches,
+> Wi-Fi, trackpad). The rest of this section is kept as the record of how the root was
+> built and booted.
 
 Driving toward milestone 2→4. **No pre-built 27.3 root exists to reuse** (checked the
 Mac-mini build host and all thread storage; the staged `*lynx*.img` are ESP-only test

@@ -29,7 +29,7 @@ These are reports from testers, mostly not repeated by us. They used different b
 | MacBook Pro 2019 (16 inch) | Booted from USB | Needs a changed loader for the T2 chip. It is on `main`, not in 0.1.2. |
 | HP 14 inch laptop, Core 3 100U (Raptor Lake) | Login window and desktop with local builds | Needs loader and driver changes that are not released. |
 | ASUS ROG Flow X13 | Start menu only | 19 of 19 starts went to Linux. macOS was not installed. |
-| Lenovo ThinkPad P1 Gen 7, Core Ultra 7 165H | Kernel starts, macOS not installed | Local build. All 22 processors, both NVMe drives and USB come up from a stick without a system. Needs loader changes that are not released. |
+| Lenovo ThinkPad P1 Gen 7, Core Ultra 7 165H | Desktop | Local build, not released. Installed on the internal SSD; boots to the login window and the Finder desktop. Very slow (single core). Built-in Wi-Fi (Intel BE200) and trackpad don't work; USB keyboard/mouse do. Needs loader changes and out-of-band patches that are not released. |
 | Acer Nitro ANV15-51, i5-13400H | Stops when the loader hands over | |
 | Dell PC with a 12th generation Intel processor | Stops when the loader hands over | |
 | Lenovo Legion Pro 7, Ryzen 9 9955HX3D | Stops with a kernel panic | |
