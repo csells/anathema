@@ -444,9 +444,12 @@ real Lynx hardware and have already gone further (live-metal kernel bring-up).
      **`libvulkan_intel.dylib`** (anv, Vulkan 1.4.363) with `mesa-xegfx.patch`'s hooks wired in
      (imports `drmNmx*`/`drmXeGfxOpen`, links our libdrm). Toolchain: Homebrew **LLVM 23** +
      SPIRV-LLVM-Translator accepted by Mesa 26.3 (LLVM-20 pin moot); expat must stay enabled
-     (decoder stub quirk). **Not yet exercised.** Remaining: x86_64 cross-build for Lynx; the
-     four `'N'` ioctls + `GET_PCIINFO` + `"i915"` `DRM_IOCTL_VERSION` in the XeGfx kext; then
-     run anv against the kext (a compute/triangle).
+     (decoder stub quirk). **Not yet exercised.** The kext side is **already implemented**
+     (not exercised): `xg_fd.c` dispatches `'N'` + `GET_PCIINFO`, `xg_i915_map.c` the
+     `0x40/0x41` map/unmap + `GET_PCIINFO`, `xg_drm_sync.c` the `0x42/0x43` fences, and
+     `"i915"` is the stock i915 `DRM_IOCTL_VERSION`. Remaining to exercise end to end: x86_64
+     cross-build; deploy anv + libdrm + the Vulkan ICD to Lynx; run a client
+     (`tools/xgprobe.c` / vulkaninfo / compute).
 6. Display/AGDC/FB ported from ArcXe (MIT), 26C62 layouts re-derived behind the runtime
    verifier; AnathemaMetal + the fixed compositor → GPU-composited Metal desktop on Lynx.
 
