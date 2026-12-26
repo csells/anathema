@@ -128,24 +128,48 @@ the base Darwin `*-macos.patch`, `translator/`.
    spike below; then the staged bring-up to a GPU store-dword readback and GuC
    submission on `7d55`, then anv (i915 backend) over it, then AnathemaMetal on top.
 
-## Spike (now) — the hard part, de-risked
+## Spike results (2026-12-26) — architecture locked, scope clarified
 
-Goal: prove we can drive Lynx's `7d55` from our own code on the i915 route, and pin
-the kernel-driver interface contract, before committing to the full bring-up.
+The spike (hardware probe + two source deep-reads + reading our own code) settled the
+architecture and revealed the true scope:
 
-1. **The i915 UAPI contract.** Extract the exact set of i915 ioctls / KMD entrypoints
-   Mesa's `anv` i915 backend calls (the spec the kext must answer), cross-referenced
-   with WTLIntelGfx's `xg_i915.h` / `xg_i915_map.c` ioctl map.
-2. **Architecture choice** — leaning (b), extend our own `AnathemaGPU` driver (keep
-   the ANV-xe→VM_BIND shim), with Linux `xe`/`i915` + WTLIntelGfx as hardware
-   references; vs (a) port Linux i915 on a LinuxKPI-on-XNU shim. Confirm once the
-   ANV kmd-backend UAPI surface is pinned (how much the shim must change for MTL).
-3. **Read-only probe (WTLIntelGfx stage-2 equivalent).** A skeletal Anathema kext
-   that binds `7d55` under macOS 27 on Lynx and MMIO-reads GMD_ID, GGTT location,
-   stolen base/size, and GuC status — proving we can claim and read the hardware from
-   our code. Use WTLIntelGfx's no-boot-load + staged + watchdog-to-panic harness so a
-   hang is a reboot, not a brick. Lynx boots macOS via a one-shot
-   `efibootmgr -n 0002` (returns to Fedora after), so this iterates without a human.
+- **Use ANV's `xe` backend (VM_BIND), not its i915 backend.** Mesa ANV's **i915**
+  backend is pure **softpin + execbuffer2** (its `vm_bind` hooks are no-ops); ANV's
+  **xe** backend uses **VM_BIND**. Our `AnathemaGPU` interface is already VM_BIND-shaped
+  and our `intel_anathema.c` shim already targets the xe backend, so we stay on it.
+  Linux `xe` supports Meteor Lake, so VM_BIND is valid on `7d55`.
+- **There is no `AnathemaXe` to extend — the Intel hardware backend must be written.**
+  The only GPU kernel driver in the repo is **NVClean** (NVIDIA): `gpuclient.cpp`
+  implements the `AnathemaGPU` user-client *protocol* (MIT, reusable — handle tables,
+  VM_BIND, sync objects, CPU mappings) but its hardware backend is NVIDIA RM
+  (`src/nvos/`). The `intel-xe` README's "AnathemaXe … in anathema-drivers" was never
+  pushed; the HP Xe-LP result ran code not in the repo.
+- **So the reusable stack is:** `app → Metal → AnathemaMetal` (MIT, done) `→ Mesa ANV
+  xe backend (VM_BIND) → intel_anathema.c shim` (agent/intel-xe, reusable) `→
+  AnathemaGPU user-client` (reuse NVClean's `gpuclient.cpp` protocol pattern). **The
+  new, hard work is the bottom layer:** an Intel **Meteor Lake hardware driver** — the
+  Intel analogue of NVClean's `nvos/` — doing GuC submission (`mtl_guc_70.bin`), GGTT
+  (BAR0+8 MiB) + PPGTT/VM_BIND, ring/context setup, forcewake/RC6/power, and the
+  display scanout. References: Linux `xe` (supports MTL) and `i915`, WTLIntelGfx's
+  MTL specifics, the PRMs. This is the genuine multi-person-year item.
+- **XNU platform deviations** (needed regardless of backend, already partly solved by
+  our `AnathemaGPU`): map buffers via an IOConnect call, not `mmap(2)`
+  (`intel_anathema_mmap` already does this); provide an implicit-sync / sync-file
+  equivalent (ANV hard-requires it) — our xe-backend sync path must cover it.
+
+## Spike — next executable step (the read-only probe)
+
+Items 1 (UAPI contract) and 2 (architecture) are settled above. The remaining spike
+step proves we can touch the hardware from our own code before committing to the full
+bring-up:
+
+**Read-only probe (WTLIntelGfx stage-2 equivalent).** A skeletal Anathema kext that
+binds `7d55` under macOS 27 on Lynx and MMIO-reads GMD_ID, GGTT location, stolen
+base/size, and GuC status over BAR0 — proving we can claim and read the hardware from
+our code. Use WTLIntelGfx's no-boot-load personality + staged (`sysctl`) bring-up +
+watchdog-to-panic harness so a hang is a reboot, not a brick. Lynx boots macOS via a
+one-shot `efibootmgr -n 0002` (returns to Fedora after), so this iterates without a
+human. Success = our kext's probe lines in the macOS kernel log pulled over Fedora SSH.
 
 ## Milestones
 
