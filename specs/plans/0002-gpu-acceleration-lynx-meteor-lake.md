@@ -265,17 +265,43 @@ human. Success = i915's probe lines in the macOS kernel log pulled over Fedora S
   collection on the real Meteor Lake GPU and does not break the boot. (NVMe node names swap
   between boots — identify the macOS disk by the `ESP`-labeled vfat p1 + apfs p2, not by
   `nvme0n1`.)
-- **Next — capture the probe output (anxlog double-boot).** Boot-safety is shown, but the
-  probe's *execution and output* are not yet log-confirmed: the per-boot warm-reset returns
-  to Fedora and wipes the kernel RAM log, and the Apple NVRAM breadcrumb did not surface in
-  Fedora's efivars. To read the stage-1–2 output (`7d55` identity/topology, i915 shim init,
-  per-stage `gResult`): set BootOrder macOS-first (`efibootmgr -o 0002,0000`), boot macOS
-  (probe runs), AMT warm-reset into macOS again (the loader then writes the probe boot's
-  kernel log to the ESP `kernel-prev.log`), escape to Fedora via the AMT-`bootcfg`→BIOS→PiKVM
-  reorder (see [[lynx-remote-control-pikvm-amt]]), read `kernel-prev.log` for the `XeGfx:`
-  lines, then restore BootOrder Fedora-first. The XeGfx collection + `xegfx_stage=2` are left
-  deployed (boot-safe) ready for this; rollback = restore `xkc.deployed.prexegfx.backup` +
-  `xargs.txt.prexegfx`.
+- **Stage-1–2 probe EXECUTED and VERIFIED on the real `7d55` — REACHED (2026-12-26).**
+  Two bugs had kept `_start` from ever running in the prelinked collection, so the earlier
+  "boot-safe" boots loaded XeGfx but never ran a line of it:
+  1. **No `OSBundleRequired`.** Every other Anathema collection kext has `OSBundleRequired
+     = Root`; XeGfx's `Info.plist` had none, so the kernel did not keep it in the boot set.
+     Added `OSBundleRequired = Root`.
+  2. **Circular personality.** XeGfx's one personality matched `IOResourceMatch=XeGfxArm`,
+     a resource only its own `_start` publishes — and with no `kmutil` on Anathema nothing
+     ever loads the kext to run `_start`. Changed the match to **`IOResourceMatch=IOBSD`**
+     (a resource the kernel publishes at boot — the root-mount matching waits on it), so
+     `XeGfxResident` matches at boot, the kext loads, and `_start` runs. Also added
+     unconditional `IOLog`s in `_start`/`XeGfxResident::start` so the capture is conclusive.
+  Captured via a **low-risk BootNext double-boot** (no macOS-first, no BIOS escape): the
+  loader writes the previous boot's RAM msgbuf to ESP `kernel-prev.log` at each macOS boot
+  start, and the msgbuf at phys `0x600_0000` **survives an intervening Fedora boot**, so
+  macOS-A (probe) → AMT warm-reset → Fedora (`efibootmgr -n 0002`) → macOS-B dumps A's log.
+  A's `kernel-prev.log` shows, in order:
+  `[4.04] XeGfx: _start entered (kmod loaded at boot)` ·
+  `[4.04] _start xegfx_stage boot-arg found=1 value=2` ·
+  `[4.04] XeGfxResident::start matched provider IOResources at boot` ·
+  `[12.04] boot-arg xegfx_stage=2 — running the staged probe` ·
+  `[12.05] xegfx: vm: vmap selftest 0` ·
+  `[12.05] boot-arg probe done — reached stage 2 (results 1,1,0,0,0,0,0)`.
+  So **stage 1** (shim init + the `vm_vmap` selftest i915 needs for its first GGTT setup)
+  and **stage 2** (`xg_probe`: maps the GPU's BAR0 MMIO uncached and reads real registers —
+  device-id/revision/`GGC`, BAR layout, `GMD_ID` graphics+display version, the pipe-A
+  display regs `TRANSCONF`/`PLANE_*`, the boot-framebuffer **GGTT PTE**, and the PCH TCO
+  watchdog) both returned success on the live Meteor Lake GPU, with no watchdog stall and
+  no panic; macOS continued to the login window. This is the first log-confirmed execution
+  of the ported i915 driver touching the real `7d55`'s registers. Deployed collection md5
+  `7bf1995e` (`xegfx_stage=2 -v`); rollback = `xkc.esp.preIOBSD.backup` on Lynx.
+  WTL scratch-clone commit `ebe593c`.
+- **Next — stage 3 → 7 on `7d55`.** Raise `xegfx_stage` one step at a time (3 = IOPCIDevice
+  newbus + vgapci attach; 4 = drm SYSINITs, GT health, boot-framebuffer move; 5 = per-engine
+  request; 6 = store-dword readback; 7 = accel claim), capturing `kernel-prev.log` each step.
+  Stage 4+ starts the real i915/GuC and can panic — the staged `gResult` + 60 s watchdog
+  are built for exactly this. Then anv/AnathemaMetal and the GPU-composited desktop.
 
 ## Milestones
 
