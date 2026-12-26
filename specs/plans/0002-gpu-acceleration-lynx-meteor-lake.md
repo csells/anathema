@@ -219,10 +219,22 @@ human. Success = i915's probe lines in the macOS kernel log pulled over Fedora S
     (`/home/claude/m27pipe-26C62/kdk/`) to `~/src-anathema-gpu/kdk/`, ran `nm -gjU` →
     24,477 exported symbols → seeded `kpi_split`'s cache as a dict
     (`~/.cache/xegfx/kpi-<build>.json`, `full:true`) and linked with `NO_LINKCHECK=1`.
-- **Next — load on Lynx:** integrate `XeGfx.kext` into Anathema's boot kext collection
-  for Lynx (it uses the no-boot-load personality, so it ships inert), boot macOS 27 on
-  Lynx, then `sysctl debug.xegfx_stage=1..3` to bind `7d55` and have i915 read
-  identity/topology — WTLIntelGfx stages 1–3, the read-only probe.
+- **Next — load on Lynx (concrete integration surface, mapped 2026-12-26):** the boot
+  collection `xkc.bin` is linked by `tools/kcbuild.py`, driven by
+  `tools/m27/r273/pipeline/70-stick.sh`. That step copies each Anathema kext into
+  `$S/ext_ana/` (see `AnathemaFB.kext`, `AnathemaAccel.kext`, …) and passes `--ext DIR`
+  dirs + ROOT_IDs (from `tools/kc-roots.txt`) to `kcbuild.py`, with `--kpi error` to fail
+  on any import outside the kext's KPI/libraries. **So `XeGfx.kext` slots in exactly like
+  `AnathemaFB`:** (1) copy `XeGfx.kext` into `ext_ana/`; (2) do NOT add its bundle ID to
+  `kc-roots.txt` (it ships inert via the `IOResourceMatch=XeGfxArm` no-boot-load
+  personality — it links in but does not auto-match at boot); (3) run the KC link with
+  `--kpi error` — this is the real ABI test (the standalone `kpi_split` gave 0 clashes,
+  but `kcbuild.py` resolves against the whole collection + KDK kernel, so re-verify
+  here); (4) deploy `xkc.bin` to Lynx's ESP and reboot. **This must run on the Lynx
+  Fedora build tree `/home/claude/m27pipe-26C62`** (full ext set + KDK `$KDK273` live
+  there; the mini only has the standalone KDK symbols). Then boot macOS 27 on Lynx and
+  `sysctl debug.xegfx_stage=1..3` to bind `7d55` and have i915 read identity/topology —
+  WTLIntelGfx stages 1–3, the read-only probe.
 
 ## Milestones
 
