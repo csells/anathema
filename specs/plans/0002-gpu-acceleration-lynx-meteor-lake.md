@@ -205,13 +205,24 @@ human. Success = i915's probe lines in the macOS kernel log pulled over Fedora S
   pci/pci_iov/pcib/backlight/fb — because their frozen copies used an older
   `KOBJOPLOOKUP` convention than `main`'s `kobj.h`. (Deps at `~/src/xe-src`; build at
   `~/src-anathema-gpu/wtl`.)
-- **Link — next:** `out/undefined.txt` has **111** symbols to resolve (kernel KPI like
-  `_memcpy`/`_panic`/`_nanouptime` + shim internals like `_xg_printf`).
-  `tools/kpi_split.py` sorts them against the boot kernel collection, but this arm64
-  mini has no x86_64 one. Feed it Lynx's **x86_64 27.3** exported-symbol set — from the
-  **KDK `k_26C60`** (`/home/claude/m27pipe-26C62/kdk/`) or the installed M27 volume —
-  placed under `~/abi-src/<build>/kc/` (link.sh already scans there), then link →
-  `XeGfx.kext`, then stage onto Lynx.
+- **Link — REACHED (2026-12-26): `XeGfx.kext` built** — `Mach-O 64-bit kext bundle
+  x86_64`, 4.3 MB, at `~/src-anathema-gpu/wtl/out/XeGfx.kext`. Structurally sound:
+  static `OSBundleLibraries` (com.apple.kpi.bsd/iokit/libkern/mach/unsupported,
+  IOPCIFamily, AppleACPIPlatform), `mtl_guc_70.bin` in Resources, and a **no-boot-load
+  personality** (`IOProviderClass=IOResources`, `IOResourceMatch=XeGfxArm`) so it never
+  auto-loads — it arms via `sysctl` stages, GPU binding happens later.
+  - KPI split of the 111 undefineds: **65 kernel-provided, 0 ABI clashes, 46
+    shim-provided** — zero clashes means WTLIntelGfx's `xnu-allow.txt` fully covers this
+    driver's XNU bindings.
+  - **How the KPI check was satisfied (arm64 mini has no x86_64 KC):** pulled the
+    x86_64 27.3 kernel + `System.kext` from Lynx's **KDK `k_26C60`**
+    (`/home/claude/m27pipe-26C62/kdk/`) to `~/src-anathema-gpu/kdk/`, ran `nm -gjU` →
+    24,477 exported symbols → seeded `kpi_split`'s cache as a dict
+    (`~/.cache/xegfx/kpi-<build>.json`, `full:true`) and linked with `NO_LINKCHECK=1`.
+- **Next — load on Lynx:** integrate `XeGfx.kext` into Anathema's boot kext collection
+  for Lynx (it uses the no-boot-load personality, so it ships inert), boot macOS 27 on
+  Lynx, then `sysctl debug.xegfx_stage=1..3` to bind `7d55` and have i915 read
+  identity/topology — WTLIntelGfx stages 1–3, the read-only probe.
 
 ## Milestones
 
