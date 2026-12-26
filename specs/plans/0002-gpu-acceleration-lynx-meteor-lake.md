@@ -297,11 +297,21 @@ human. Success = i915's probe lines in the macOS kernel log pulled over Fedora S
   of the ported i915 driver touching the real `7d55`'s registers. Deployed collection md5
   `7bf1995e` (`xegfx_stage=2 -v`); rollback = `xkc.esp.preIOBSD.backup` on Lynx.
   WTL scratch-clone commit `ebe593c`.
-- **Next — stage 3 → 7 on `7d55`.** Raise `xegfx_stage` one step at a time (3 = IOPCIDevice
-  newbus + vgapci attach; 4 = drm SYSINITs, GT health, boot-framebuffer move; 5 = per-engine
-  request; 6 = store-dword readback; 7 = accel claim), capturing `kernel-prev.log` each step.
-  Stage 4+ starts the real i915/GuC and can panic — the staged `gResult` + 60 s watchdog
-  are built for exactly this. Then anv/AnathemaMetal and the GPU-composited desktop.
+- **Stage 3 EXECUTED and VERIFIED on `7d55` — REACHED (2026-12-26).** Same capture; A's log
+  at `xegfx_stage=3` added, after stages 1–2: `iGPU 8086:7d55 stolen base 0x0 size 0 MiB
+  (i915 reads GGC/LMEMBAR on this IP)` · `no IOMMU, DMA addresses are physical` · the ported
+  **FreeBSD newbus/PCI tree built on XNU** — `root0`→`pcib0`→`pci0`→`hostb0` (8086:7d01 host
+  bridge) and **`vgapci0` state 30 attached to the GPU `8086:7d55` class 030000**, with the
+  **`drmn0` child created** (state 10, not yet bound — that is stage 4's drm driver) plus the
+  8086:7e02 ISA bridge; devclasses root/pcib/pci/hostb/vgapci/drmn listed ·
+  `probe done — reached stage 3 (results 1,1,1,0,0,0,0)`. No panic, reached login window. So
+  config-space newbus enumeration and the vgapci attach to the live GPU work; the drm node is
+  in place for stage 4.
+- **Next — stage 4 → 7 on `7d55`.** Raise `xegfx_stage` one step at a time (4 = drm SYSINITs,
+  GT health, boot-framebuffer move — **starts the real i915/GuC** and is the most likely to
+  panic; 5 = per-engine request; 6 = store-dword readback; 7 = accel claim), capturing
+  `kernel-prev.log` each step. The staged `gResult` + 60 s watchdog-to-panic are built for
+  exactly this. Then anv/AnathemaMetal and the GPU-composited desktop.
 
 ## Milestones
 
