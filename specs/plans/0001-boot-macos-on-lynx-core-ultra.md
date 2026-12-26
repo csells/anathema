@@ -19,10 +19,12 @@ framebuffer off the outputless NVIDIA dGPU), both in step 70 on this branch; and
 keystore session-uid check and the ACM isTRM/isHIDRM enrollment gates (see
 [Security relaxations](#security-relaxations) and the Remainder). Those three patches
 are applied to the deployed collection by hand and are **not in the repo**. The desktop
-is also **single-core (`cpus=1`) and very slow** (≈2 min to unlock, beach-balls on
-menus); **Wi-Fi and the built-in trackpad do not work**; stability over time, sleep and
-a hands-off cold boot are untested. Loader changes live on `agent/core-ultra-boot`, not
-yet merged to `main`.
+at the login window drew **single-core (`cpus=1`) and very slow** (≈2 min to unlock,
+beach-balls on menus); the `cpus=` cap has since been **removed and macOS boots to the
+login window on all 16 cores with no kernel panic** (2026-12-26), though a logged-in
+multi-core desktop under load is not yet confirmed. **Wi-Fi and the built-in trackpad do
+not work**; stability over time, sleep and a hands-off cold boot are untested. Loader
+changes live on `agent/core-ultra-boot`, not yet merged to `main`.
 
 ## Goal
 
@@ -43,7 +45,9 @@ plan is the first machine to change that.
   carries the loader, `xkc.bin`, boot args (`xargs.txt`) and the `xlidopen`/`xnosmt`
   markers; BootOrder is Fedora-first, so macOS is reached by `efibootmgr -n <macOS>`
   then reboot, and any later reset returns to Fedora.
-- **Still broken / untested:** single-core and slow (`cpus=1`); Wi-Fi (Intel **BE200**,
+- **Still broken / untested:** slow software compositing; multi-core now reaches the
+  login window (all 16 cores, no panic) but a usable logged-in desktop under load is
+  unconfirmed; Wi-Fi (Intel **BE200**,
   `8086:272b`, Wi-Fi 7 — newer than our Intel driver covers); the built-in trackpad
   (I2C ELAN901C `04f3:413b` + Sensel SNSL002D `2c2f:002d` — the kexts match, but
   `AppleUserHIDDrivers` crashes at launch); graphics acceleration (software
@@ -96,12 +100,20 @@ These are what got the kernel to start; they are the first deliverables to upstr
    - **Wi-Fi:** ❌ chip is Intel **BE200** (`8086:272b`, Wi-Fi 7); the Intel backend
      stops at AX210/AX211 (gen3/MLD), so BE200 needs new driver work.
    - **Accelerated graphics, battery/EC, sleep:** ❌ / untested.
-   - **Speed:** ❌ runs `cpus=1`; raising the CPU count is the first thing to try.
+   - **Speed / cores:** 🟡 the `cpus=` cap has been removed and macOS boots to the login
+     window on all **16 cores** (xnosmt topology, SMT siblings off) with **no kernel
+     panic** (2026-12-26, seen over AMT video; the live ESP `xargs.txt` is now the
+     all-cores config, `cpus=4` kept as `xargs.txt.cpus4`). Still to confirm: a
+     logged-in desktop under load on 16 cores, the per-core online count from the kernel
+     log, and whether 16 cores actually fixes the ~2-minute unlock / beach-balls.
 
 ## Remainder (open work carried forward)
 
-- **Make the desktop usable:** boot with more than one CPU (`cpus=`) and measure; the
-  single-core run is the likely cause of the ~2-minute unlock and the beach-balls.
+- **Confirm the multi-core desktop is usable:** the `cpus=` cap is removed and the login
+  window now draws on all 16 cores with no panic; still unverified is a logged-in
+  desktop under load (unlock the account over the PiKVM keyboard and measure), the
+  per-core online count (kernel log via the anxlog double-boot), and whether 16 cores
+  removes the ~2-minute unlock and the beach-balls that the earlier `cpus=1` run showed.
 - **Fold the three security-relaxing `xkc.bin` patches into the tree** (see below) or
   replace them with a cleaner mechanism (loader verified-byte-patch, or the trust-cache
   / keystore work) so a built collection reaches the desktop without a hand patch.
