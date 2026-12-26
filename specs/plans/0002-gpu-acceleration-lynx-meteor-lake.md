@@ -182,6 +182,24 @@ WTLIntelGfx's shim directly or vendor `drm-kmod` + a fresh shim. Lynx boots macO
 one-shot `efibootmgr -n 0002` (returns to Fedora after), so this iterates without a
 human. Success = i915's probe lines in the macOS kernel log pulled over Fedora SSH.
 
+## Build setup (port execution)
+
+- **Base:** build on WTLIntelGfx's shim (Chris's call, 2026-12-26). Clone at
+  `~/src-anathema-gpu/wtl` (scratch, off-repo).
+- **Build host:** a macOS **27.2.1** machine (current SDK, `Kernel.framework` headers
+  present); arm64, cross-building the **x86_64** kext (`-arch x86_64`, as WTLIntelGfx
+  already does). This also validates the port against macOS 27, not 26.
+- **Compile contract** (`harness/score.py` → `tools/link.sh`): drm sources from
+  `~/src/xe-src/drm-kmod` (@ `c16de0f`, 6.14), Linux KPI from
+  `~/src/xe-src/freebsd/sys/compat/linuxkpi` (`LINUXKPI_VERSION=61400`), GPL-file
+  replacements + i915 glue from the `xkpi/` overlay. The full Linux kernel tree is
+  **deferred** — score.py's includes come from drm-kmod + FreeBSD LinuxKPI + overlay;
+  fetch `linux` only if the compile demands it. Link needs `~/src/xe-src/linux-firmware/
+  mtl_guc_70.bin` + `LICENSE.i915` and WTLKcAbi at `~/src/kcabi`.
+- **First milestone:** `build/build_xegfx.sh` → `XeGfx.kext` compiles clean against
+  the 27 SDK (`score.log` total N/N), then links. Deps fetching now
+  (`~/src-anathema-gpu/fetch-deps.sh`).
+
 ## Milestones
 
 1. Fresh compositor crash captured and root-caused (Blocker B).
