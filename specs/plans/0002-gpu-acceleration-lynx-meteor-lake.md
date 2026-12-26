@@ -340,11 +340,25 @@ human. Success = i915's probe lines in the macOS kernel log pulled over Fedora S
   per-engine timings/readback values are in the `XeGfxExec`/`XeGfxStore` IORegistry
   properties (not the msgbuf); the aggregate `gResult` tuple is the proof. Capture at
   `~/src-anathema-gpu/captures/xegfx_stage6_7d55.log`.
-- **Next — stage 7, then userspace.** `xegfx_stage=7` adds the accel claim
-  (`xg_accel_claim`, sets `nmxgpu-claimed`). Then the real remaining arc: Mesa **anv** (i915
-  backend) over an i915-ioctl-over-IOKit transport, **AnathemaMetal**, and wiring GPU
-  acceleration into WindowServer (Blocker B — the compositor crash) so the Lynx desktop stops
-  rendering in software. Those are multi-session.
+- **FULL staged bring-up (1–7) VERIFIED on `7d55` with per-engine data — REACHED (2026-12-26).**
+  Added per-engine `IOLog`s to `xg_exec_check`/`xg_store_check` and ran `xegfx_stage=7`
+  (`xg_accel_claim` sets `nmxgpu-claimed` + `registerService`). Capture:
+  `stage5 exec engine rcs0: 447187 ns, err 0` · `bcs0: 103219 ns, err 0` ·
+  `ccs0: 105479 ns, err 0` · `stage6 store engine rcs0: got 0x58670000, err 0` ·
+  `bcs0: got 0x58670101, err 0` · `ccs0: got 0x58670204, err 0` ·
+  `boot-arg probe done — reached stage 7 (results 1,1,1,1,1,1,1)`. So **three GT0 engines —
+  render (`rcs0`), blitter (`bcs0`), compute (`ccs0`) — each accepted a GuC-submitted
+  request, completed it sub-millisecond, and executed an `MI_STORE_DWORD_IMM` whose tagged
+  value (`0x5867…`) was read back correctly (`err 0`)** on the live Meteor Lake GPU, no
+  hang/wedge/panic. The whole kernel-side chain is now verified end to end on real hardware:
+  kext load → MMIO probe → newbus/vgapci → i915 1.6.0 + GuC 70.83.0 submission → per-engine
+  requests → store-dword readback → accel claim. Captures at
+  `~/src-anathema-gpu/captures/xegfx_stage{3,4,6,7}_7d55.log`.
+- **Next — userspace.** The kernel driver works; the remaining arc to a GPU-drawn desktop is
+  all userspace/compositor and multi-session: Mesa **anv** (i915 backend) over an
+  i915-ioctl-over-IOKit transport (replacing WTLIntelGfx's PolyForm Darwin libdrm),
+  **AnathemaMetal**, and wiring GPU acceleration into WindowServer (Blocker B — the compositor
+  crash) so the Lynx desktop stops rendering in software.
 
 ## Milestones
 
