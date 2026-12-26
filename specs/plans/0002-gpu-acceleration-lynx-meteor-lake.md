@@ -1,0 +1,142 @@
+# 0002 — GPU acceleration for macOS 27 on Lynx (Meteor Lake Xe-LPG)
+
+Status: **Active** — started 2026-12-26. Lynx (ThinkPad P1 Gen 7, Core Ultra 7
+165H) reaches the macOS 27.3 **desktop** (plan [0001](0001-boot-macos-on-lynx-core-ultra.md)),
+but composites **in software** and is sluggish. The real perf ceiling is the lack of
+GPU acceleration on the Meteor Lake iGPU (`8086:7d55`, Xe-LPG). This plan drives to a
+**GPU-composited Metal desktop** on that iGPU. Chris directed "full send on GPU"
+(2026-12-26), "tackle the hard part first."
+
+## Goal
+
+Accelerated Metal on Lynx's integrated GPU, so WindowServer composites on the GPU and
+Metal apps run on it — using Apple's real Metal.framework over Anathema's own
+clean-room Metal→Vulkan layer, Mesa's Intel Vulkan driver (ANV), and our own kernel
+driver for the GPU. No Apple Intel GPU driver exists in macOS 27 for any Intel
+generation, so the whole below-Metal stack is ours.
+
+## What we already have (evidence)
+
+- **Metal layer — done, MIT, on `main`** (`tools/m27/metal`, PRs #323/#329):
+  `AnathemaMetal.bundle`, a Metal.framework plugin that turns Metal objects into
+  Vulkan and translates AIR shader bitcode → SPIR-V (its own `air2spv`). Conformance
+  tested (0 wrong pixels) on an HP Raptor Lake (Xe-LP). **We do not need the
+  community projects' encumbered Metal plugins / metal2vulkan.**
+- **Vulkan-on-Intel — experimental, xe-shaped** (`agent/intel-xe`): a Mesa `anv`
+  patch whose kernel shim `src/intel/common/anathema/intel_anathema.c` answers Linux
+  **xe** KMD calls routed to a kext **AnathemaXe** (Xe-LP) via an "AnathemaGPU" user
+  client. Ran once on HP `8086:a7ad`. Not signed, not in any image.
+- **Display/presentment stand-ins on `main`**: `AnathemaAccel` (IOAccelerator),
+  `AnathemaGA` (device-less display pipe with a per-surface mark/held-transaction:
+  `heldTx`/`heldMark`/`heldAt`, `AnaScanout.h` copy/flip), `AnathemaAGDC` (AGDC).
+
+## The two blockers
+
+### Blocker A — Xe-LPG kernel bring-up (the hard part / long pole)
+
+Our anv path and AnathemaXe target **Xe-LP** and are **xe-shaped**. Lynx's `7d55` is
+**Xe-LPG**, a newer tile, and — confirmed on the real machine — Linux binds **`i915`**
+to it, not xe:
+
+> `00:02.0 VGA … Meteor Lake-P [Intel Arc Graphics] [8086:7d55] (rev 08)` ·
+> `Kernel driver in use: i915` · `[drm] Found meteorlake … display version 14.00
+> stepping C0` · two GTs (GT0 render, GT1 media) · GuC `mtl_guc_70.bin` **v70.83.0**,
+> HuC `mtl_huc_gsc.bin` 8.5.4, GSC `mtl_gsc_1.bin`, DMC v2.23 · GuC submission + SLPC
+> + RC enabled; i915 1.6.0.
+
+**Decision: Meteor Lake goes the i915 route, not xe.** Upstream Linux, the Mesa ANV
+chip matrix, WTLIntelGfx, and Lynx's own `lspci` all agree Xe-LPG (`7d55`) is an i915
+part; the `xe` KMD is for Xe2+ (Lunar Lake and up). Our xe-shaped
+`intel_anathema.c` worked on Xe-LP only because it never touched real MTL; for `7d55`
+it answers the wrong UAPI. GuC submission is **mandatory** on MTL (no execlist
+fallback), so the kext must load `mtl_guc_70.bin` and bring up both GTs.
+
+### Blocker B — the `build --gpu` WindowServer compositor crash (cross-machine)
+
+When Metal compositing is switched on (IOPresentment), WindowServer loses the Vulkan
+device while submitting work and crashes; the desktop never composites on the GPU on
+any machine. PROGRESS: "the cause of the submit failure is not confirmed yet."
+**Our architecture is already correct** (device-less pipe + mark/held, an `AnaVk::lost`
+flag set on `VK_ERROR_DEVICE_LOST`, a `lost → MTLCommandBufferErrorTimeout`
+conversion). The residual crash needs a **fresh crash log**, diagnosed against the
+ArcXe checklist (below). Cleanest repro is likely QEMU + Venus (host GPU via
+virtio-gpu), needing no Intel hardware.
+
+## Reusable OSS (verified on GitHub, Dec 2026)
+
+Same "bring-your-own-stack" pattern as Anathema (Linux KMD → Mesa Vulkan → Metal
+plugin → WindowServer compositing). We mine only the **permissive** parts; our own
+MIT Metal layer means we skip every project's non-commercial Metal plugin/translator.
+
+| Repo | GPU | Use to us | Licence of the useful parts |
+|---|---|---|---|
+| `ctytech/arcxe` | Arc DG2 discrete (xe) | **Blocker B**: device-lifetime discipline, IOAccelerator/AGDC glue, sandbox/clock/futex ANV-on-macOS adaptations | **MIT** |
+| `watchthelight-labs/WTLIntelGfx` | **Meteor Lake incl. `7d55`** + Arrow Lake (i915) | **Blocker A**: LinuxKPI-on-XNU shim (VM/no-DMAP, sched/ck_epoch RCU, newbus/PCI/MSI, devfs clone nodes, OSKextRequestResource firmware), MTL stolen-mem/GuC specifics, i915 UAPI glue, staged-bring-up safety harness | shim/harness **BSD-2**; i915 glue + two LinuxKPI fixes **MIT** |
+| `nullmoth/nvidia-macos-driver` | NVIDIA | spec/reference for the macOS Metal-plugin ABI (already cited in `tools/m27/drivers/IGPU.md`) | PolyForm-NC — **study only** |
+
+**Do NOT copy** (non-permissive): all `plugin/`, `kexts/XeGfx{Accel,AGDC}`,
+`xkpi/src/dmabuf/` (GPL-avoidance dma-buf/sync_file — must reimplement clean-room),
+the base Darwin `*-macos.patch`, `translator/`.
+
+## Hard caveats
+
+- **Both references target macOS 26 (Tahoe), not 27.** Every private-ABI offset
+  (AGDC vtable slots, IOPresentment transaction block, IOSurface/Metal offsets) is
+  build-specific and must be **re-derived for 27**. Copy ArcXe's fail-closed vtable
+  verification pattern (`arcxe_agdc_class_check`) for a moving ABI.
+- **`7d55` has zero owner-verification anywhere.** Every "Metal runs on Meteor Lake"
+  report is a tester on a fork, on macOS 15/26. Known open defects: a CPU-rendezvous
+  kernel panic (I-116, unsolved), the IOMMU/VT-d DMA path unimplemented (needs
+  `DisableIoMapper`), frames **copied not page-flipped** (slow), MTL stolen memory
+  must never be CPU-mapped through a BAR (`Wa_22018444074`, hangs the machine).
+- **Security relaxations** the community stacks need (and we must account for in our
+  trust-cache/AMFI story): unsigned/ad-hoc-signed kexts + Metal bundle; AMFI library
+  validation is the specific gate on WindowServer loading our Metal plugin. Any such
+  relaxation is disclosed per hard-line #5.
+
+## Sprints
+
+1. **Blocker B — compositor crash** (cross-machine win; architecture already in
+   place). Capture a fresh `build --gpu` crash log (QEMU + Venus if it reproduces
+   there). Diagnose against the ArcXe checklist: is `AnaVk::lost` atomic (ours is a
+   plain `bool`; ArcXe's is atomic and also checked in allocation paths)? are all
+   pending timeline/event waiters released on loss? is present gated on clean
+   completion everywhere? does the kext revoke a hung client's context per-process
+   (ArcXe `client-job-timeout-ms` = 5 s) without downing the GPU? Fix the specific
+   residual.
+2. **Blocker A — Xe-LPG kernel bring-up on the i915 route** (the hard part). See the
+   spike below; then the staged bring-up to a GPU store-dword readback and GuC
+   submission on `7d55`, then anv (i915 backend) over it, then AnathemaMetal on top.
+
+## Spike (now) — the hard part, de-risked
+
+Goal: prove we can drive Lynx's `7d55` from our own code on the i915 route, and pin
+the kernel-driver interface contract, before committing to the full bring-up.
+
+1. **The i915 UAPI contract.** Extract the exact set of i915 ioctls / KMD entrypoints
+   Mesa's `anv` i915 backend calls (the spec the kext must answer), cross-referenced
+   with WTLIntelGfx's `xg_i915.h` / `xg_i915_map.c` ioctl map.
+2. **Architecture choice.** Decide between (a) WTLIntelGfx-style "compile drm-kmod
+   i915 unchanged on a LinuxKPI-on-XNU shim" vs (b) extend Anathema's own anv +
+   custom-kext path to i915. Record the decision and why.
+3. **Read-only probe (WTLIntelGfx stage-2 equivalent).** A skeletal Anathema kext
+   that binds `7d55` under macOS 27 on Lynx and MMIO-reads GMD_ID, GGTT location,
+   stolen base/size, and GuC status — proving we can claim and read the hardware from
+   our code. Use WTLIntelGfx's no-boot-load + staged + watchdog-to-panic harness so a
+   hang is a reboot, not a brick. Lynx boots macOS via a one-shot
+   `efibootmgr -n 0002` (returns to Fedora after), so this iterates without a human.
+
+## Milestones
+
+1. Fresh compositor crash captured and root-caused (Blocker B).
+2. Compositor crash fixed; a GPU-composited desktop on any machine.
+3. Spike: our kext binds `7d55` and reads its identity/registers on Lynx under 27.
+4. i915 GT bring-up on `7d55`: GuC loaded, a store-dword readback from our rings.
+5. anv (i915 backend) runs a compute/triangle on Lynx's GPU through our kext.
+6. AnathemaMetal + the fixed compositor: GPU-composited Metal desktop on Lynx.
+
+## Security relaxations (running list)
+
+- To be filled in as the work requires them (AMFI/library-validation for the Metal
+  plugin; unsigned kext loading; any `DisableIoMapper`/VT-d-off requirement). Each
+  disclosed here and in the commit per hard-line #5.
