@@ -307,11 +307,29 @@ human. Success = i915's probe lines in the macOS kernel log pulled over Fedora S
   `probe done — reached stage 3 (results 1,1,1,0,0,0,0)`. No panic, reached login window. So
   config-space newbus enumeration and the vgapci attach to the live GPU work; the drm node is
   in place for stage 4.
-- **Next — stage 4 → 7 on `7d55`.** Raise `xegfx_stage` one step at a time (4 = drm SYSINITs,
-  GT health, boot-framebuffer move — **starts the real i915/GuC** and is the most likely to
-  panic; 5 = per-engine request; 6 = store-dword readback; 7 = accel claim), capturing
-  `kernel-prev.log` each step. The staged `gResult` + 60 s watchdog-to-panic are built for
-  exactly this. Then anv/AnathemaMetal and the GPU-composited desktop.
+- **Stage 4 EXECUTED and VERIFIED on `7d55` — i915 + GuC bring-up on real hardware
+  (2026-12-26).** `xegfx_stage=4`; A's log, after stages 1–3:
+  `stage 4 boot framebuffer move: status 1, surf 0xfdc00000 -> 0x80000000, size 0x2328000,
+  pages 9000 (reclaimed)` (boot FB relocated out of the GuC area) ·
+  `[drm] Got Intel graphics stolen memory base 0x0, size 0x0` ·
+  `drmn0: [drm] xegfx: display left alone (compat.linuxkpi.i915_xegfx_no_display)` ·
+  `[drm] Skipping GT1 (Standalone Media GT) - MEI driver not available on FreeBSD` (expected) ·
+  `drmn0: successfully loaded firmware image 'i915/mtl_guc_70.bin'` ·
+  `GT0: GuC firmware i915/mtl_guc_70.bin version 70.83.0` ·
+  **`GT0: GUC: submission enabled`** · `GT0: GUC: SLPC enabled` · `GT0: GUC: RC enabled` ·
+  **`[drm] Initialized i915 1.6.0 for drmn0 on minor 0`** · `XeGfx: ran 57 sysinit_set entries` ·
+  newbus now `drmn0 state 30 driver drmn` with `drm0`/`drm128` render nodes ·
+  `boot surface GGTT 0x80000000 + 36864000 reserved: 0` ·
+  `probe done — reached stage 4 (results 1,1,1,1,0,0,0)`. No GPU hang/wedge/panic (the only
+  errors in the log are the pre-existing ThinkPad ACPI EmbeddedControl handler errors),
+  macOS reached the login window. **So the ported Linux i915 brings up the live Meteor Lake
+  GPU under macOS 27: GuC 70.83.0 loaded, GuC submission + SLPC + RC enabled on GT0, i915
+  1.6.0 initialized, render nodes created.** This is the core of Blocker A working on the
+  metal. Captures preserved off-box at `~/src-anathema-gpu/captures/xegfx_stage{3,4}_7d55.log`.
+- **Next — stage 5 → 7 on `7d55`.** `xegfx_stage=6` runs 1→6 in one boot: 5 = per-engine
+  request, 6 = store-dword readback (writes a dword via the GPU ring and reads it back =
+  proof GT0 executed a submitted command). Then 7 = accel claim, then anv/AnathemaMetal and
+  the GPU-composited desktop.
 
 ## Milestones
 
