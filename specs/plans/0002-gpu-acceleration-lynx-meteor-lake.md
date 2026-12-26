@@ -49,27 +49,35 @@ to it, not xe:
 > 256 MB** @ `0x4210000000` (LMEMBAR aperture; MTL stolen at LMEMBAR+8 MiB), MSI
 > (1 vector), PASID/ATS/SR-IOV/Resizable-BAR (Root Complex Integrated Endpoint).
 
-**Decision (refined by the spike): extend Anathema's own `AnathemaGPU` driver; keep
-the VM_BIND / ANV-xe-backend shim.** The "i915 vs xe" distinction in the research is
-about *which Linux KMD a project ports* — WTLIntelGfx ports Linux **i915** unchanged,
-so its userspace must speak the i915 UAPI (legacy softpin/execbuffer2). Anathema does
-**not** port a Linux KMD: `intel_anathema.c` talks to a generic **`AnathemaGPU`** user
-client that is **VM_BIND-shaped** (selector `AGPU_VM_BIND`, `struct agpu_vm_bind_op`
-modelled on `drm_nouveau_vm_bind`), already shared with Anathema's NVIDIA driver, and
-driven by ANV's **xe** backend. Linux's `xe` KMD **does** support Meteor Lake (Lynx's
-`lspci` lists `Kernel modules: i915, xe`; `xe` launched on MTL), so the modern
-VM_BIND model is valid for `7d55`. So the real choice is **(b) extend our own
-driver** (keep the ANV-xe→`AnathemaGPU` VM_BIND shim nearly as-is, and write the
-Meteor Lake *hardware* bring-up inside `AnathemaXe`) vs **(a) port Linux i915 on a
-LinuxKPI-on-XNU shim** (WTLIntelGfx's architecture). (b) fits Anathema's clean-room,
-no-GPL ethos and reuses the working shim; (a) reuses Linux's proven MTL bring-up at
-the cost of a large FreeBSD/LinuxKPI/drm-kmod import plus clean-room reimplementation
-of its PolyForm dma-buf/sync_file pieces. **Leaning (b)**, with Linux `xe`/`i915` and
-WTLIntelGfx as hardware references. Either way the hard, unavoidable work is the same:
-the Meteor Lake GPU bring-up — GuC submission is **mandatory** on MTL (no execlist
-fallback), so our driver must load `mtl_guc_70.bin` (v70.83.0 on Lynx) and bring up
-both GTs (GT0 render, GT1 media), set up GGTT (BAR0+8 MiB) and PPGTT/VM_BIND, and the
-ring/context submission path.
+**Decision: port Linux's existing i915 driver to XNU — do not reimplement it.**
+Linux already has a mature, proven Meteor Lake driver (i915), and WTLIntelGfx has
+already run it on `7d55`-class hardware under macOS. Anathema's house style is exactly
+this — port Linux/BSD driver source (`AnathemaWiFi` from Linux `iwlwifi`, `AnathemaEM`
+/`AnathemaRGE` from OpenBSD, `NVClean` from NVIDIA's open kernel modules); the hard
+line is "no Tahoe binaries," not "no Linux source." So:
+
+- **Port the unchanged upstream i915 driver** (via FreeBSD's `drm-kmod`, pinned at a
+  known commit) on a **FreeBSD-kernel-API + LinuxKPI-on-XNU shim**. All the Meteor
+  Lake GPU bring-up — GuC submission (`mtl_guc_70.bin` v70.83.0; mandatory, no
+  execlist fallback), both GTs (GT0 render, GT1 media), GGTT (BAR0+8 MiB), PPGTT,
+  forcewake/RC6/power, display — **comes from upstream i915 for free**. The real work
+  is the shim, and **WTLIntelGfx already wrote it (BSD-2, reusable) and ran it on
+  Meteor Lake**.
+- **Userspace:** Mesa ANV's **i915 backend** (softpin + execbuffer2) over our own
+  thin i915-ioctl-over-IOKit transport (replacing WTLIntelGfx's PolyForm Darwin
+  libdrm). Our existing `intel_anathema.c` xe/VM_BIND shim was built for a from-scratch
+  xe-style driver we are **not** writing, so it is set aside for this route. Keep
+  **AnathemaMetal** on top unchanged; skip all of WTLIntelGfx's non-commercial
+  Metal/plugin/translator pieces.
+- **Reimplement only the small encumbered bits** (WTLIntelGfx's PolyForm
+  dma-buf/sync_file GPL-avoidance shims). License diligence on i915/drm (largely
+  Intel-MIT with a GPL drm core; FreeBSD already redistributes it, and we already port
+  GPL driver code like iwlwifi) is a task, not a blocker.
+- `xe` (the newer KMD, VM_BIND) is the alternative; i915 wins for MTL because it is
+  the proven, WTLIntelGfx-validated path for this chip.
+
+This cuts the scope from "write a Meteor Lake GPU driver" (multi-person-year) to "port
+an existing one on a shim that already exists for this chip."
 
 ### Blocker B — the `build --gpu` WindowServer compositor crash (cross-machine)
 
@@ -124,60 +132,64 @@ the base Darwin `*-macos.patch`, `translator/`.
    completion everywhere? does the kext revoke a hung client's context per-process
    (ArcXe `client-job-timeout-ms` = 5 s) without downing the GPU? Fix the specific
    residual.
-2. **Blocker A — Xe-LPG kernel bring-up on the i915 route** (the hard part). See the
-   spike below; then the staged bring-up to a GPU store-dword readback and GuC
-   submission on `7d55`, then anv (i915 backend) over it, then AnathemaMetal on top.
+2. **Blocker A — port upstream i915 to XNU** (the hard part). Stand up the
+   LinuxKPI/FreeBSD-KPI-on-XNU shim + `drm-kmod` i915 (building on WTLIntelGfx's BSD-2
+   shim), staged to a store-dword readback and GuC submission on `7d55`; then ANV's
+   i915 backend over our IOKit transport, then AnathemaMetal on top.
 
 ## Spike results (2026-12-26) — architecture locked, scope clarified
 
-The spike (hardware probe + two source deep-reads + reading our own code) settled the
-architecture and revealed the true scope:
+The spike (hardware probe + source deep-reads + reading our own code) settled the
+architecture:
 
-- **Use ANV's `xe` backend (VM_BIND), not its i915 backend.** Mesa ANV's **i915**
-  backend is pure **softpin + execbuffer2** (its `vm_bind` hooks are no-ops); ANV's
-  **xe** backend uses **VM_BIND**. Our `AnathemaGPU` interface is already VM_BIND-shaped
-  and our `intel_anathema.c` shim already targets the xe backend, so we stay on it.
-  Linux `xe` supports Meteor Lake, so VM_BIND is valid on `7d55`.
-- **There is no `AnathemaXe` to extend — the Intel hardware backend must be written.**
-  The only GPU kernel driver in the repo is **NVClean** (NVIDIA): `gpuclient.cpp`
-  implements the `AnathemaGPU` user-client *protocol* (MIT, reusable — handle tables,
-  VM_BIND, sync objects, CPU mappings) but its hardware backend is NVIDIA RM
-  (`src/nvos/`). The `intel-xe` README's "AnathemaXe … in anathema-drivers" was never
-  pushed; the HP Xe-LP result ran code not in the repo.
-- **So the reusable stack is:** `app → Metal → AnathemaMetal` (MIT, done) `→ Mesa ANV
-  xe backend (VM_BIND) → intel_anathema.c shim` (agent/intel-xe, reusable) `→
-  AnathemaGPU user-client` (reuse NVClean's `gpuclient.cpp` protocol pattern). **The
-  new, hard work is the bottom layer:** an Intel **Meteor Lake hardware driver** — the
-  Intel analogue of NVClean's `nvos/` — doing GuC submission (`mtl_guc_70.bin`), GGTT
-  (BAR0+8 MiB) + PPGTT/VM_BIND, ring/context setup, forcewake/RC6/power, and the
-  display scanout. References: Linux `xe` (supports MTL) and `i915`, WTLIntelGfx's
-  MTL specifics, the PRMs. This is the genuine multi-person-year item.
-- **XNU platform deviations** (needed regardless of backend, already partly solved by
-  our `AnathemaGPU`): map buffers via an IOConnect call, not `mmap(2)`
-  (`intel_anathema_mmap` already does this); provide an implicit-sync / sync-file
-  equivalent (ANV hard-requires it) — our xe-backend sync path must cover it.
+- **Port upstream i915, don't reimplement** (see the Blocker A decision above). Linux
+  i915 already drives Meteor Lake; WTLIntelGfx already ran it on `7d55` under macOS on
+  a BSD-2 LinuxKPI-on-XNU shim. The GPU hardware bring-up comes from upstream for free.
+- **Userspace = ANV i915 backend (softpin).** Mesa ANV's **i915** backend is softpin +
+  execbuffer2 (its `vm_bind` hooks are no-ops); we feed it i915 ioctls over an IOKit
+  transport. (ANV's `xe` backend is the VM_BIND one our old `intel_anathema.c` targeted;
+  that route is set aside — it needed a from-scratch xe-style driver we are not writing.)
+- **No `AnathemaXe` exists to extend.** The repo's only GPU kernel driver is NVClean
+  (NVIDIA); its `gpuclient.cpp` is a reusable *protocol* pattern but its backend is
+  NVIDIA RM. This is why we port i915 rather than grow a non-existent Intel driver.
+- **XNU platform deviations** WTLIntelGfx already solved and we inherit: map buffers via
+  a dedicated ioctl, not `mmap(2)`; a syncobj/sync-file substitute for ANV's hard
+  implicit-sync requirement; `GET_PCIINFO` for Darwin libdrm enumeration.
+- **UAPI contract ANV's i915 backend needs** (the kext must answer, from Mesa `main`):
+  `GETPARAM` (HAS_EXECBUF2/EXEC_SOFTPIN/EXEC_FENCE_ARRAY/EXEC_ASYNC/EXEC_CAPTURE/
+  EXEC_TIMELINE_FENCES/WAIT_TIMEOUT, CHIPSET_ID, REVISION, CS_TIMESTAMP_FREQUENCY,
+  MMAP_GTT_VERSION≥4); `QUERY` (ENGINE_INFO, TOPOLOGY_INFO+GEOMETRY_SUBSLICES,
+  MEMORY_REGIONS → one SYSTEM region, no DEVICE, selecting the integrated path);
+  `GEM_VM_CREATE/DESTROY` + `GEM_CONTEXT_CREATE_EXT` (ENGINES/VM/RECOVERABLE);
+  `GEM_CREATE_EXT` with MEMORY_REGIONS(SYSTEM)+SET_PAT (no SET_CACHING on MTL),
+  `GEM_MMAP_OFFSET` (WB/WC), `GEM_USERPTR`, `GEM_CLOSE`, `PRIME_HANDLE_TO_FD`;
+  `GEM_EXECBUFFER2` (plain, softpinned, NO_RELOC) carrying syncobj FENCE_ARRAY /
+  EXECBUFFER_EXT_TIMELINE_FENCES; the DRM `drm_syncobj` family; implicit dma-buf sync.
+  Porting i915 supplies all of this natively — this list is the acceptance contract.
 
 ## Spike — next executable step (the read-only probe)
 
 Items 1 (UAPI contract) and 2 (architecture) are settled above. The remaining spike
-step proves we can touch the hardware from our own code before committing to the full
-bring-up:
+step proves the port touches the hardware before committing to the full bring-up:
 
-**Read-only probe (WTLIntelGfx stage-2 equivalent).** A skeletal Anathema kext that
-binds `7d55` under macOS 27 on Lynx and MMIO-reads GMD_ID, GGTT location, stolen
-base/size, and GuC status over BAR0 — proving we can claim and read the hardware from
-our code. Use WTLIntelGfx's no-boot-load personality + staged (`sysctl`) bring-up +
-watchdog-to-panic harness so a hang is a reboot, not a brick. Lynx boots macOS via a
+**Stand up the shim + i915 to the read-only-probe stage (WTLIntelGfx stages 1–3) on
+Lynx.** Get the LinuxKPI/FreeBSD-KPI-on-XNU shim + `drm-kmod` i915 loading under macOS
+27 far enough to bind `7d55` and read GMD_ID, engine/topology, GGTT, stolen and GuC
+status — i.e. i915's own probe, not a hand-written reader. Reuse WTLIntelGfx's BSD-2
+shim and its no-boot-load personality + staged (`sysctl`) bring-up + watchdog-to-panic
+harness so a hang is a reboot, not a brick. Decide here whether to build on
+WTLIntelGfx's shim directly or vendor `drm-kmod` + a fresh shim. Lynx boots macOS via a
 one-shot `efibootmgr -n 0002` (returns to Fedora after), so this iterates without a
-human. Success = our kext's probe lines in the macOS kernel log pulled over Fedora SSH.
+human. Success = i915's probe lines in the macOS kernel log pulled over Fedora SSH.
 
 ## Milestones
 
 1. Fresh compositor crash captured and root-caused (Blocker B).
 2. Compositor crash fixed; a GPU-composited desktop on any machine.
-3. Spike: our kext binds `7d55` and reads its identity/registers on Lynx under 27.
-4. i915 GT bring-up on `7d55`: GuC loaded, a store-dword readback from our rings.
-5. anv (i915 backend) runs a compute/triangle on Lynx's GPU through our kext.
+3. Spike: shim + upstream i915 bind `7d55` and read its identity/topology on Lynx
+   under 27 (WTLIntelGfx stages 1–3).
+4. i915 GT bring-up on `7d55`: GuC loaded, a store-dword readback from i915's rings.
+5. anv (i915 backend) runs a compute/triangle on Lynx's GPU through the ported i915.
 6. AnathemaMetal + the fixed compositor: GPU-composited Metal desktop on Lynx.
 
 ## Security relaxations (running list)
