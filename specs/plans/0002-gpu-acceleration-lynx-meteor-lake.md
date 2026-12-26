@@ -245,16 +245,37 @@ human. Success = i915's probe lines in the macOS kernel log pulled over Fedora S
     `XeGfxResident` (×3). The candidate `$S/xkc.bin` was built **but NOT deployed** (the
     ESP is written only by `fbmem-cycle.sh` step 3, which also transplants the 3 security
     patches; not run this session).
-- **Next — boot-arg probe, then deploy+boot on Lynx.** Blocker to solve first: the
-  WTLIntelGfx stage trigger is a **`sysctl`**, but Lynx's macOS has **no SSH and no
-  usable shell/mouse**, so `sysctl debug.xegfx_stage=1` is unreachable there. XeGfx needs
-  a **boot-arg auto-probe** (`PE_parse_boot_argn("xegfx_stage", …)` in its start path) so
-  stages 1–3 run at kext load and log identity/topology to the **kernel log**, which is
-  captured off Lynx via the anxlog double-boot (see
-  [[lynx-remote-control-pikvm-amt]]). Then: rebuild XeGfx with the hook (on the mini),
-  re-copy + re-link into `xkc.bin`, transplant the 3 security patches, back up the
-  deployed ESP `xkc.bin` and deploy the XeGfx one, boot with `xegfx_stage=1`, capture the
-  kernel log, read the stage-1–3 read-only probe (`7d55` bind + i915 identity/topology).
+- **Boot-arg auto-probe — IMPLEMENTED (2026-12-26).** The WTLIntelGfx stage trigger is a
+  **`sysctl`**, but Lynx's macOS has no SSH/shell/mouse, so `sysctl debug.xegfx_stage` is
+  unreachable. Added a boot-arg path in `shim/src/xnu/xg_kext.cpp`: `_start` reads
+  `PE_parse_boot_argn("xegfx_stage", …)` and, if set, schedules `xg_run_to(N)` (the same
+  stage loop the sysctl uses, extracted into a shared helper) via a `thread_call` 8 s
+  after load, logging the run + per-stage results with `IOLog`. Rebuilt via `tools/link.sh`
+  (XeGfx.kext 4.37 MB, `_PE_parse_boot_argn` is a clean undefined, resolved from the KDK
+  kernel). Also dropped `AppleACPIPlatform` from the **source** `kext/Info.plist`. Re-linked
+  into the collection: **still 84 kexts, 0 new unresolved** (`PE_parse_boot_argn` resolves).
+- **Deployed + booted on real `7d55` — REACHED (2026-12-26): boot-safe.** Transplanted the
+  3 security patches into the XeGfx candidate (`fbmem-cycle.sh` step-2 logic: keystore
+  session-uid `0xaafa14` + two ACM gates `0xa1b876`/`0xa1b92e`), backed up the deployed ESP
+  `xkc.bin` (`/home/claude/xkc.deployed.prexegfx.backup`, md5 `758400d6`), deployed the
+  XeGfx collection (md5 `2d3530a9`) to the macOS ESP, added `xegfx_stage=2` to `xargs.txt`
+  (backup `xargs.txt.prexegfx`), and booted. **macOS reached the login window (9:47) on all
+  16 cores with XeGfx loaded and the stage-1–2 probe armed — no watchdog panic, no kernel
+  panic, full GUI up.** So the ported Linux i915 driver loads in the macOS 27 boot
+  collection on the real Meteor Lake GPU and does not break the boot. (NVMe node names swap
+  between boots — identify the macOS disk by the `ESP`-labeled vfat p1 + apfs p2, not by
+  `nvme0n1`.)
+- **Next — capture the probe output (anxlog double-boot).** Boot-safety is shown, but the
+  probe's *execution and output* are not yet log-confirmed: the per-boot warm-reset returns
+  to Fedora and wipes the kernel RAM log, and the Apple NVRAM breadcrumb did not surface in
+  Fedora's efivars. To read the stage-1–2 output (`7d55` identity/topology, i915 shim init,
+  per-stage `gResult`): set BootOrder macOS-first (`efibootmgr -o 0002,0000`), boot macOS
+  (probe runs), AMT warm-reset into macOS again (the loader then writes the probe boot's
+  kernel log to the ESP `kernel-prev.log`), escape to Fedora via the AMT-`bootcfg`→BIOS→PiKVM
+  reorder (see [[lynx-remote-control-pikvm-amt]]), read `kernel-prev.log` for the `XeGfx:`
+  lines, then restore BootOrder Fedora-first. The XeGfx collection + `xegfx_stage=2` are left
+  deployed (boot-safe) ready for this; rollback = restore `xkc.deployed.prexegfx.backup` +
+  `xargs.txt.prexegfx`.
 
 ## Milestones
 
