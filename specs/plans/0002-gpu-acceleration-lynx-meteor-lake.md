@@ -326,10 +326,25 @@ human. Success = i915's probe lines in the macOS kernel log pulled over Fedora S
   GPU under macOS 27: GuC 70.83.0 loaded, GuC submission + SLPC + RC enabled on GT0, i915
   1.6.0 initialized, render nodes created.** This is the core of Blocker A working on the
   metal. Captures preserved off-box at `~/src-anathema-gpu/captures/xegfx_stage{3,4}_7d55.log`.
-- **Next — stage 5 → 7 on `7d55`.** `xegfx_stage=6` runs 1→6 in one boot: 5 = per-engine
-  request, 6 = store-dword readback (writes a dword via the GPU ring and reads it back =
-  proof GT0 executed a submitted command). Then 7 = accel claim, then anv/AnathemaMetal and
-  the GPU-composited desktop.
+- **Stages 5 + 6 EXECUTED and VERIFIED on `7d55` — the GPU executes submitted commands
+  (2026-12-26).** `xegfx_stage=6` (runs 1→6 in one boot); i915/GuC came up again
+  (`GT0: GUC: submission enabled`, `Initialized i915 1.6.0`), then
+  `boot-arg probe done — reached stage 6 (results 1,1,1,1,1,1,0)`. **Stage 5**
+  (`xg_exec_check` → `xg_i915_exec`, 2 s timeout) returns 1 only if **every** GT0 engine
+  accepts and *completes* a submitted GuC request (`ex.done == ex.engines`, else −62).
+  **Stage 6** (`xg_store_check` → `xg_i915_store`, 2 s) returns 1 only if **every** engine
+  executes an `MI_STORE_DWORD_IMM` and the driver **reads back the written dword correctly**
+  (`sd.ok == sd.engines`, else −5). Both returned 1, with no engine hang/wedge/reset. So the
+  ported i915 is **running real command submission on the live Meteor Lake GPU via GuC and
+  the GPU is writing memory as commanded** — command execution works end to end on GT0. The
+  per-engine timings/readback values are in the `XeGfxExec`/`XeGfxStore` IORegistry
+  properties (not the msgbuf); the aggregate `gResult` tuple is the proof. Capture at
+  `~/src-anathema-gpu/captures/xegfx_stage6_7d55.log`.
+- **Next — stage 7, then userspace.** `xegfx_stage=7` adds the accel claim
+  (`xg_accel_claim`, sets `nmxgpu-claimed`). Then the real remaining arc: Mesa **anv** (i915
+  backend) over an i915-ioctl-over-IOKit transport, **AnathemaMetal**, and wiring GPU
+  acceleration into WindowServer (Blocker B — the compositor crash) so the Lynx desktop stops
+  rendering in software. Those are multi-session.
 
 ## Milestones
 
