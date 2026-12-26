@@ -123,7 +123,8 @@ KEXT_HOW="a Mac-built one, or M27_KEXT_LINUX=1 to build it here (needs tools/m27
 # kext_build NAME: build kext/NAME in a copy (the repo stays clean) and put NAME.kext in $S/ext_ana
 kext_build() {
   local src=$S/${1}_src
-  rm -rf "$src"; cp -R "$M27T/kext/$1" "$src"; cp -R "$M27T/kext/shared" "$S/"     # some include ../shared/
+  local from=$M27T/kext/$1; [ -d "$from" ] || from=$M27T/kext-local/$1     # not in the drivers submodule (yet)
+  rm -rf "$src"; cp -R "$from" "$src"; cp -R "$M27T/kext/shared" "$S/"     # some include ../shared/
   if [ "$KEXT_BUILD" = native ]; then (cd "$src" && bash ./build.sh) >"$S/${1}_build.log" 2>&1
   else SDK=$KEXT_SDK bash "$M27T/kext/portable/build.sh" "$src" >"$S/${1}_build.log" 2>&1; fi ||
     { grep -m10 -E 'error|anathema-kextld' "$S/${1}_build.log" >&2; die "$1 build failed (log: $S/${1}_build.log)"; }
@@ -418,14 +419,43 @@ fi
 # ---- 4. kext collection (+ the IONDRV timing patch)
 # AppleKeyStore, as in anathema-core's kc.rs: the software key bag of a Mac without a Secure Enclave. Without it the
 # keychain cannot encrypt a data protection item (0xe00002bc), and routined ends and starts again every 10 s
+# M27_FBMEM=1 (experimental, off by default): kext-local/AnathemaFBMem gives the boot GPU's IOPCIDevice a deviceMemory
+# range covering the loader's GOP framebuffer (stolen low memory, outside every PCI BAR), so that
+# IOBootNDRV::fromRegistryEntry can map it and the framebuffer opens. The address is fixed to one laptop's
+# (ThinkPad P1 Gen 7, 0x80800000): don't use it on another PC.
+FBMEM_ROOT=
+if [ "${M27_FBMEM:-0}" = 1 ]; then
+  [ -n "$KEXT_BUILD" ] || die "M27_FBMEM=1 builds AnathemaFBMem from source: on Linux that needs M27_KEXT_LINUX=1"
+  log "AnathemaFBMem ($KEXT_BUILD build)"; kext_build AnathemaFBMem; FBMEM_ROOT=net.summyt.anathema.fbmem
+fi
 log "kcbuild (a few minutes)"
 O=$S/ext_ovr
+# M27_NODGPUFB=1 (experimental, off by default): no IONDRVFramebuffer on a GPU that is a 3D controller without outputs
+# (PCI class 0x0302, such as a laptop's muxless NVIDIA GPU). IONDRVSupport matches the whole display class 0x03; here it
+# matches the VGA subclass 0x0300 only, which the boot display has. On a ThinkPad P1 Gen 7 WindowServer spun before the
+# login window without this and reached the desktop with it.
+NODGPU_OVR=
+if [ "${M27_NODGPUFB:-0}" = 1 ]; then
+  log "IONDRVSupport override (VGA-subclass-only framebuffer match)"
+  rm -rf "$O/IONDRVSupport.kext"
+  cp -R "$KDK273/Extensions/IONDRVSupport.kext" "$O/IONDRVSupport.kext"
+  python3 -I - "$O/IONDRVSupport.kext/Contents/Info.plist" <<EOF2
+import plistlib,sys
+fn=sys.argv[1]
+p=plistlib.load(open(fn,"rb"))
+for n,d in p.get("IOKitPersonalities",{}).items():
+    if d.get("IOClass")=="IONDRVFramebuffer" and d.get("IOProviderClass")=="IOPCIDevice":
+        d["IOPCIClassMatch"]="0x03000000&0xffff0000"
+plistlib.dump(p,open(fn,"wb"))
+EOF2
+  NODGPU_OVR="--override com.apple.iokit.IONDRVSupport=$O/IONDRVSupport.kext"
+fi
 python3 "$REPO/tools/kcbuild.py" --kernel "$KDK273/Kernels/kernel" \
   --ext "$S/ext_ana" --ext "$KDK273/Extensions" \
   --override com.apple.iokit.CoreAnalyticsFamily="$O/CoreAnalyticsFamily.kext" \
   --override com.apple.iokit.IOGraphicsFamily="$O/IOGraphicsFamily.kext" \
   --override com.apple.iokit.IOAcceleratorFamily2="$O/IOAcceleratorFamily2.kext" --override com.apple.AppleGPUWrangler="$O/AppleGPUWrangler.kext" \
-  --override com.apple.AppleGraphicsDeviceControl="$O/AppleGraphicsDeviceControl.kext" --override com.apple.driver.AppleAHCIPort="$O/AppleAHCIPort.kext"  $NET_OVR \
+  --override com.apple.AppleGraphicsDeviceControl="$O/AppleGraphicsDeviceControl.kext" --override com.apple.driver.AppleAHCIPort="$O/AppleAHCIPort.kext"  $NET_OVR $NODGPU_OVR \
   --strip com.apple.security.AppleImage4:AppleSecurityExtension --strip com.apple.kext.CoreTrust:AppleSecurityExtension \
   --drop-personality com.apple.iokit.IOUSBHostFamily:AppleUSBHostResourcesTypeC --drop-personality com.apple.iokit.IOUSBHostFamily:AppleUSBHostResourcesTypeCBPC \
   --drop-personality com.apple.driver.AppleBusPowerController:AppleBusPowerController \
@@ -437,7 +467,7 @@ python3 "$REPO/tools/kcbuild.py" --kernel "$KDK273/Kernels/kernel" \
   --drop-lib com.apple.driver.AppleEFINVRAM --drop-lib com.apple.driver.AppleBusPowerController \
   --codeless com.apple.driver.AppleMobileFileIntegrity --base 0xffffff8002000000 --out "$S/xkc_raw.bin" \
   $(cat "$REPO/tools/kc-roots.txt") com.apple.iokit.IOSurface com.apple.iokit.IOAcceleratorFamily2 com.apple.AppleGPUWrangler \
-  com.apple.AppleGraphicsDeviceControl net.summyt.anathema.accel $USBMAP_ROOT $AMFI_ROOT com.apple.driver.AppleKeyStore $ACPI_ROOTS $NET_ROOTS $LAPTOP_ROOTS >"$S/kcbuild.log" 2>&1 || { tail -20 "$S/kcbuild.log" >&2; die "kcbuild failed (log: $S/kcbuild.log)"; }
+  com.apple.AppleGraphicsDeviceControl net.summyt.anathema.accel $USBMAP_ROOT $AMFI_ROOT com.apple.driver.AppleKeyStore $ACPI_ROOTS $NET_ROOTS $LAPTOP_ROOTS $FBMEM_ROOT >"$S/kcbuild.log" 2>&1 || { tail -20 "$S/kcbuild.log" >&2; die "kcbuild failed (log: $S/kcbuild.log)"; }
 # a symbol of one of our own kexts that nothing defines is a call to address 0 at run time (seen: a C header without
 # extern "C" for a C++ caller), and kcbuild only lists it: stop here (Apple's AMFI entries are expected)
 need_resolved "$S/kcbuild.log" "'net\.summyt\." "unresolved symbols in our kexts"
