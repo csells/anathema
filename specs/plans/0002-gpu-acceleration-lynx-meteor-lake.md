@@ -219,22 +219,42 @@ human. Success = i915's probe lines in the macOS kernel log pulled over Fedora S
     (`/home/claude/m27pipe-26C62/kdk/`) to `~/src-anathema-gpu/kdk/`, ran `nm -gjU` →
     24,477 exported symbols → seeded `kpi_split`'s cache as a dict
     (`~/.cache/xegfx/kpi-<build>.json`, `full:true`) and linked with `NO_LINKCHECK=1`.
-- **Next — load on Lynx (concrete integration surface, mapped 2026-12-26):** the boot
-  collection `xkc.bin` is linked by `tools/kcbuild.py`, driven by
-  `tools/m27/r273/pipeline/70-stick.sh`. That step copies each Anathema kext into
-  `$S/ext_ana/` (see `AnathemaFB.kext`, `AnathemaAccel.kext`, …) and passes `--ext DIR`
-  dirs + ROOT_IDs (from `tools/kc-roots.txt`) to `kcbuild.py`, with `--kpi error` to fail
-  on any import outside the kext's KPI/libraries. **So `XeGfx.kext` slots in exactly like
-  `AnathemaFB`:** (1) copy `XeGfx.kext` into `ext_ana/`; (2) do NOT add its bundle ID to
-  `kc-roots.txt` (it ships inert via the `IOResourceMatch=XeGfxArm` no-boot-load
-  personality — it links in but does not auto-match at boot); (3) run the KC link with
-  `--kpi error` — this is the real ABI test (the standalone `kpi_split` gave 0 clashes,
-  but `kcbuild.py` resolves against the whole collection + KDK kernel, so re-verify
-  here); (4) deploy `xkc.bin` to Lynx's ESP and reboot. **This must run on the Lynx
-  Fedora build tree `/home/claude/m27pipe-26C62`** (full ext set + KDK `$KDK273` live
-  there; the mini only has the standalone KDK symbols). Then boot macOS 27 on Lynx and
-  `sysctl debug.xegfx_stage=1..3` to bind `7d55` and have i915 read identity/topology —
-  WTLIntelGfx stages 1–3, the read-only probe.
+- **KC integration — REACHED (2026-12-26): `XeGfx.kext` links into Anathema's full boot
+  collection on Lynx's build tree, 0 new unresolved symbols, 0 new clashes.** The boot
+  collection `xkc.bin` is linked by `tools/kcbuild.py`, driven on Lynx by the (locally
+  fbmem/nodgpu-modified) `tools/m27/r273/pipeline/70-stick-portable.sh`
+  (`fbmem-cycle.sh` is the deploy driver; KDK273 = `/home/claude/m27pipe-26C62/kdk/k_26C60`,
+  `S=/home/claude/m27pipe-26C62/stick`, overrides in `$S/ext_ovr`). What it took and the
+  two corrections to the earlier mapping:
+  - **`XeGfx` MUST be added as a kcbuild ROOT** (not excluded). `kcbuild.py` selects the
+    *dependency closure over the roots* (kcbuild.py:263), so a non-root with nothing
+    depending on it is **left out** of the collection. It stays inert anyway because its
+    `IOResourceMatch=XeGfxArm` personality never matches at boot — inert via
+    non-matching, not via exclusion. (Done by appending `org.watchthelight.XeGfx` to the
+    kcbuild root list after `$FBMEM_ROOT`, and `cp -R XeGfx.kext $S/ext_ana/` before the
+    kcbuild call — a reversible injection, reverted after the test.)
+  - **Drop `AppleACPIPlatform` from `XeGfx`'s `OSBundleLibraries`.** `nm -u` shows XeGfx
+    has **zero ACPI imports** (it's a pure `IOPCIDevice` driver: IOService 197, IOPCIDevice
+    7, IOMemoryDescriptor 4, IOInterruptEventSource 1). Left in, kcbuild's closure would
+    pull Apple's `AppleACPIPlatform.kext` from the KDK, conflicting with the collection's
+    `AnathemaACPIPlatform`. After the drop it depends only on `com.apple.kpi.*` +
+    `IOPCIFamily`, all in the collection.
+  - **Result:** `kexts selected: 84 (65 with code)` (was 83/64, i.e. +XeGfx), the
+    `UNRESOLVED symbols (3)` list is the *same* pre-existing deferred-AMFI set (nothing
+    from XeGfx), and the built `xkc.bin` contains `org.watchthelight.XeGfx` (×4) +
+    `XeGfxResident` (×3). The candidate `$S/xkc.bin` was built **but NOT deployed** (the
+    ESP is written only by `fbmem-cycle.sh` step 3, which also transplants the 3 security
+    patches; not run this session).
+- **Next — boot-arg probe, then deploy+boot on Lynx.** Blocker to solve first: the
+  WTLIntelGfx stage trigger is a **`sysctl`**, but Lynx's macOS has **no SSH and no
+  usable shell/mouse**, so `sysctl debug.xegfx_stage=1` is unreachable there. XeGfx needs
+  a **boot-arg auto-probe** (`PE_parse_boot_argn("xegfx_stage", …)` in its start path) so
+  stages 1–3 run at kext load and log identity/topology to the **kernel log**, which is
+  captured off Lynx via the anxlog double-boot (see
+  [[lynx-remote-control-pikvm-amt]]). Then: rebuild XeGfx with the hook (on the mini),
+  re-copy + re-link into `xkc.bin`, transplant the 3 security patches, back up the
+  deployed ESP `xkc.bin` and deploy the XeGfx one, boot with `xegfx_stage=1`, capture the
+  kernel log, read the stage-1–3 read-only probe (`7d55` bind + i915 identity/topology).
 
 ## Milestones
 
