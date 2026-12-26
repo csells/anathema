@@ -49,12 +49,27 @@ to it, not xe:
 > 256 MB** @ `0x4210000000` (LMEMBAR aperture; MTL stolen at LMEMBAR+8 MiB), MSI
 > (1 vector), PASID/ATS/SR-IOV/Resizable-BAR (Root Complex Integrated Endpoint).
 
-**Decision: Meteor Lake goes the i915 route, not xe.** Upstream Linux, the Mesa ANV
-chip matrix, WTLIntelGfx, and Lynx's own `lspci` all agree Xe-LPG (`7d55`) is an i915
-part; the `xe` KMD is for Xe2+ (Lunar Lake and up). Our xe-shaped
-`intel_anathema.c` worked on Xe-LP only because it never touched real MTL; for `7d55`
-it answers the wrong UAPI. GuC submission is **mandatory** on MTL (no execlist
-fallback), so the kext must load `mtl_guc_70.bin` and bring up both GTs.
+**Decision (refined by the spike): extend Anathema's own `AnathemaGPU` driver; keep
+the VM_BIND / ANV-xe-backend shim.** The "i915 vs xe" distinction in the research is
+about *which Linux KMD a project ports* — WTLIntelGfx ports Linux **i915** unchanged,
+so its userspace must speak the i915 UAPI (legacy softpin/execbuffer2). Anathema does
+**not** port a Linux KMD: `intel_anathema.c` talks to a generic **`AnathemaGPU`** user
+client that is **VM_BIND-shaped** (selector `AGPU_VM_BIND`, `struct agpu_vm_bind_op`
+modelled on `drm_nouveau_vm_bind`), already shared with Anathema's NVIDIA driver, and
+driven by ANV's **xe** backend. Linux's `xe` KMD **does** support Meteor Lake (Lynx's
+`lspci` lists `Kernel modules: i915, xe`; `xe` launched on MTL), so the modern
+VM_BIND model is valid for `7d55`. So the real choice is **(b) extend our own
+driver** (keep the ANV-xe→`AnathemaGPU` VM_BIND shim nearly as-is, and write the
+Meteor Lake *hardware* bring-up inside `AnathemaXe`) vs **(a) port Linux i915 on a
+LinuxKPI-on-XNU shim** (WTLIntelGfx's architecture). (b) fits Anathema's clean-room,
+no-GPL ethos and reuses the working shim; (a) reuses Linux's proven MTL bring-up at
+the cost of a large FreeBSD/LinuxKPI/drm-kmod import plus clean-room reimplementation
+of its PolyForm dma-buf/sync_file pieces. **Leaning (b)**, with Linux `xe`/`i915` and
+WTLIntelGfx as hardware references. Either way the hard, unavoidable work is the same:
+the Meteor Lake GPU bring-up — GuC submission is **mandatory** on MTL (no execlist
+fallback), so our driver must load `mtl_guc_70.bin` (v70.83.0 on Lynx) and bring up
+both GTs (GT0 render, GT1 media), set up GGTT (BAR0+8 MiB) and PPGTT/VM_BIND, and the
+ring/context submission path.
 
 ### Blocker B — the `build --gpu` WindowServer compositor crash (cross-machine)
 
@@ -121,9 +136,10 @@ the kernel-driver interface contract, before committing to the full bring-up.
 1. **The i915 UAPI contract.** Extract the exact set of i915 ioctls / KMD entrypoints
    Mesa's `anv` i915 backend calls (the spec the kext must answer), cross-referenced
    with WTLIntelGfx's `xg_i915.h` / `xg_i915_map.c` ioctl map.
-2. **Architecture choice.** Decide between (a) WTLIntelGfx-style "compile drm-kmod
-   i915 unchanged on a LinuxKPI-on-XNU shim" vs (b) extend Anathema's own anv +
-   custom-kext path to i915. Record the decision and why.
+2. **Architecture choice** — leaning (b), extend our own `AnathemaGPU` driver (keep
+   the ANV-xe→VM_BIND shim), with Linux `xe`/`i915` + WTLIntelGfx as hardware
+   references; vs (a) port Linux i915 on a LinuxKPI-on-XNU shim. Confirm once the
+   ANV kmd-backend UAPI surface is pinned (how much the shim must change for MTL).
 3. **Read-only probe (WTLIntelGfx stage-2 equivalent).** A skeletal Anathema kext
    that binds `7d55` under macOS 27 on Lynx and MMIO-reads GMD_ID, GGTT location,
    stolen base/size, and GuC status — proving we can claim and read the hardware from
