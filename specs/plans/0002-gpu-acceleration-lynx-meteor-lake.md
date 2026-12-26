@@ -43,6 +43,11 @@ to it, not xe:
 > stepping C0` · two GTs (GT0 render, GT1 media) · GuC `mtl_guc_70.bin` **v70.83.0**,
 > HuC `mtl_huc_gsc.bin` 8.5.4, GSC `mtl_gsc_1.bin`, DMC v2.23 · GuC submission + SLPC
 > + RC enabled; i915 1.6.0.
+>
+> PCI/MMIO (from `lspci -vv`, for the probe kext): **BAR0 16 MB MMIO** @
+> `0x4268000000` (register + GGTT window; GGTT at BAR0+8 MiB on Gen12), **BAR2
+> 256 MB** @ `0x4210000000` (LMEMBAR aperture; MTL stolen at LMEMBAR+8 MiB), MSI
+> (1 vector), PASID/ATS/SR-IOV/Resizable-BAR (Root Complex Integrated Endpoint).
 
 **Decision: Meteor Lake goes the i915 route, not xe.** Upstream Linux, the Mesa ANV
 chip matrix, WTLIntelGfx, and Lynx's own `lspci` all agree Xe-LPG (`7d55`) is an i915
