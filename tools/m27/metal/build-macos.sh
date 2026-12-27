@@ -70,7 +70,11 @@ SPIRV_LICENSE=${SPIRV_LICENSE:-$SPIRV_HEADERS/../LICENSE}
 cp "$SPIRV_LICENSE" "$B/Resources/LICENSES/SPIRV-Headers-LICENSE"
 $LD -bundle -o "$B/MacOS/AnathemaMetal" "$OUT/obj/gate.o" -framework Foundation -framework Metal -framework IOKit -lobjc -lSystem
 LLVMLIBS=$("$LLVM_MACOS/bin/llvm-config" --link-static --libs bitreader core linker passes transformutils scalaropts ipo analysis support)
-LLVMSYS=$("$LLVM_MACOS/bin/llvm-config" --link-static --system-libs | sed 's/-lz//; s/-lzstd//; s/-lxml2//')
+# strip LLVM's optional system libs we neither ship nor use: zlib, zstd, libxml2, and z3 (the SMT solver, which an
+# LLVM built with Z3 reports here as an absolute path like /opt/homebrew/opt/z3/lib/libz3.5.5.dylib — leaving it in
+# bakes a build-host path into libanametal.dylib as a REQUIRED dependency, so dlopen() of the bundle fails on every
+# target where that path is absent, and Metal silently gets no device. We import no z3 symbols (verified).
+LLVMSYS=$("$LLVM_MACOS/bin/llvm-config" --link-static --system-libs | tr ' ' '\n' | grep -vE '^-lz$|^-lzstd$|^-lxml2$|^-lz3$|libz3|/z3/' | tr '\n' ' ')
 : >"$OUT/exports.txt" # nothing exported: the ObjC classes register through their metadata; LLVM stays private
 $LD -dylib -install_name @rpath/libanametal.dylib -exported_symbols_list "$OUT/exports.txt" -o "$B/Frameworks/libanametal.dylib" "${objs[@]}" \
 	-L"$("$LLVM_MACOS/bin/llvm-config" --libdir)" $LLVMLIBS $LLVMSYS \
