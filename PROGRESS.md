@@ -6,7 +6,7 @@ Anyone, human or agent, may commit changes to this file directly to `main`, with
 
 ## Where it stands
 
-Updated 2026-12-26.
+Updated 2026-12-27.
 
 Target: macOS 27.3, the final release (26C62). One row per PC. ✅ works · 🟡 partly or slow · ❌ not working yet · untested
 
@@ -75,6 +75,10 @@ These were in the status table before. They have been tried in QEMU and on the m
 ## Log
 
 Newest first. One line per milestone, finding or fix, with the date. Link commits or pull requests where you can.
+
+### 2026-12-27
+
+- **Root cause of "the nub publishes `MetalPluginName` but Metal.framework returns 0 devices" — pinned by reading the AnathemaAMFI + trust-cache source, no reboot.** AnathemaAMFI has two modes chosen by the boot arg `anx_tc_platform` (`tools/m27/kext/AnathemaAMFI/policy.c`; `trustcache.c` defines `anx_tc_platform_on(found, value) = !(found && value == 0)`, so **absent the boot arg the default is ON/tightened**), and `anx_rules_platform_mark = anx_tc_platform && anx_tc.count > 0` — every real boot loads a trust cache, so Lynx boots in the **tightened** mode. There (`amfi_rules.c:anx_adjust_context`, AMFI slot `0x1a8`) only trust-cache code is given code-signing validation category PLATFORM; **our own ad-hoc code is given category NONE.** The trust-cache classifier (`crates/anathema-media/src/trustcache.rs:classify`) deliberately keeps "our own" ad-hoc binaries (ad-hoc signature, no Apple original at that path) OUT of the cache, and the `AnathemaMetal.bundle` was deployed by a runtime `apfs-edit put` that never rebuilds the trust cache — so under the default mark the bundle and `libanametal.dylib` are category NONE. This explains the asymmetry seen over the last days: **anv Vulkan worked** because `anvprobe` is our own ad-hoc *executable* that `dlopen`s the ad-hoc ICD — AMFI-permissive lets ad-hoc code *run*, and our own probe imposes no library validation; **Metal returns 0** because `Metal.framework` loads the plugin *into* a process and its plugin loader requires the plugin to be platform/validation-category PLATFORM, so our NONE-category bundle is silently refused. **One-boot definitive test:** add boot arg `anx_tc_platform=0` → mark OFF → `anx_adjust_context` gives *every* signature (including the ad-hoc bundle) category PLATFORM → Metal should then load it and `mtldevs` should return a device. **This boot arg relaxes a security check** (it is the documented system-wide permissive-platform mode; see hard line §2.5) — acceptable to *prove* the path, not to ship. **Ship-fix:** mark `AnathemaMetal.bundle` + `libanametal.dylib` platform under the tightened mark without relaxing AMFI globally — either CMS-sign them, or extend the trust-cache builder to include these specific "our own" paths (a `classify`/builder change). No reboot or hardware change this session; awaiting direction on running the one-boot test (reboot-thrash concern raised). Not pushed to `main`.
 
 ### 2026-12-26
 
