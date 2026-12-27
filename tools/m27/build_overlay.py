@@ -58,6 +58,35 @@ def main():
             else:
                 add_bytes(tf, dst, data, st)
             n += 1
+    # M27_WATCHDOG=<seconds>: a self-recovering test boot. A LaunchDaemon reboots macOS back to the previous OS
+    # (the firmware's BootOrder[0], which Fedora leaves pointed at itself and launches macOS as a one-shot BootNext)
+    # after N seconds, UNLESS /private/var/run/anathema-stay exists — so a boot that fails to reach a usable desktop
+    # recovers on its own without a power-cycle, while a boot that works can be kept up (SSH in over the new NIC and
+    # touch the stay file, or create it from a success hook) for a human to look at the panel. /var/run is tmpfs, so
+    # the stay file clears every boot and the watchdog re-arms. The reboot is warm, so it honors BootOrder[0].
+    wd = os.environ.get('M27_WATCHDOG')
+    if wd and wd.isdigit():
+        sh = ('#!/bin/sh\n'
+              'exec >/dev/console 2>&1\n'
+              'N=%s; i=0\n'
+              'echo "anathema-watchdog: armed for $N s (touch /private/var/run/anathema-stay to stand down)"\n'
+              'while [ $i -lt $N ]; do\n'
+              '  [ -e /private/var/run/anathema-stay ] && { echo "anathema-watchdog: stay file present, standing down"; exit 0; }\n'
+              '  /bin/sleep 5; i=$((i+5))\n'
+              'done\n'
+              '[ -e /private/var/run/anathema-stay ] && { echo "anathema-watchdog: stay file present, standing down"; exit 0; }\n'
+              'echo "anathema-watchdog: timeout after $N s, rebooting to the previous OS"\n'
+              '/sbin/reboot\n') % wd
+        add_bytes(tf, 'usr/local/bin/anathema-watchdog.sh', sh.encode(), mode=0o755)
+        wdplist = (b'<?xml version="1.0" encoding="UTF-8"?>\n'
+                   b'<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
+                   b'<plist version="1.0"><dict>\n'
+                   b'<key>Label</key><string>com.anathema.watchdog</string>\n'
+                   b'<key>ProgramArguments</key><array><string>/bin/sh</string><string>/usr/local/bin/anathema-watchdog.sh</string></array>\n'
+                   b'<key>RunAtLoad</key><true/>\n'
+                   b'</dict></plist>\n')
+        add_bytes(tf, 'Library/LaunchDaemons/com.anathema.watchdog.plist', wdplist, mode=0o644)
+        sys.stderr.write(f'watchdog armed: reboot to previous OS after {wd}s unless /private/var/run/anathema-stay\n')
     if os.environ.get('M27_NODIAG'):  # public builds: no boot diag daemon
         tf.close()
         sys.stderr.write(f'overlay files {n} weakened {w}\n')

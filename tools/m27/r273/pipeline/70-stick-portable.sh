@@ -253,6 +253,14 @@ if [ "${M27_NET_AXEN:-0}" = 1 ]; then
   log "AnathemaAXEN ($KEXT_BUILD build)"; kext_build AnathemaAXEN
   NET_ROOTS="$NET_ROOTS net.summyt.anathema.axen"
 fi
+# M27_NET_URE=1 (experimental, needs M27_NET=1; no QEMU model, tested on the real RTL8153 dongle on the ThinkPad):
+# AnathemaURE, our port of OpenBSD's ure(4) for the Realtek RTL8153 USB 3.0 gigabit adapter (macOS has no driver for
+# it). An IOUSBHost interface driver like AnathemaAXEN; the plain RTL8153 needs no firmware upload.
+if [ "${M27_NET_URE:-0}" = 1 ]; then
+  [ "${M27_NET:-0}" = 1 ] || die "M27_NET_URE needs M27_NET=1 (AnathemaURE sits on IONetworkingFamily)"
+  log "AnathemaURE ($KEXT_BUILD build)"; kext_build AnathemaURE
+  NET_ROOTS="$NET_ROOTS net.summyt.anathema.ure"
+fi
 # M27_NET_IGC=1 (experimental, needs M27_NET=1; tested only on QEMU's emulated I226-V, no real card yet): AnathemaIGC,
 # a port of OpenBSD's igc(4) for the Intel I225/I226 2.5 gigabit controllers, built here with kextld
 if [ "${M27_NET_IGC:-0}" = 1 ]; then
