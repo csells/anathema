@@ -462,3 +462,60 @@ fn the_kext_reader_accepts_our_file() {
     assert!(String::from_utf8_lossy(&out.stdout).contains("checksum does not match"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// The kernel ends the icon service if one page of the library doesn't match its signature.
+#[test]
+fn the_icon_librarys_own_signature_is_intact() {
+    let good = anathema_rootapply::iconqueue::LIBRARY_BYTES;
+    let ok = |d: &[u8]| tc::signature(d).is_some_and(|s| s.adhoc() && s.verified() && !s.cms);
+    assert!(ok(good));
+    for page in 0..good.len() / 4096 {
+        // up to the signature itself, whose place is the last load command's
+        let mut bad = good.to_vec();
+        bad[page * 4096 + 2048] ^= 1;
+        let signed = page * 4096 + 2048 < signed_bytes(good);
+        assert!(!signed || !ok(&bad), "page {page}");
+    }
+}
+
+fn signed_bytes(d: &[u8]) -> usize {
+    let le = |at: usize| u32::from_le_bytes(d[at..at + 4].try_into().unwrap());
+    let mut at = 32;
+    for _ in 0..le(16) {
+        if le(at) == 0x1d {
+            return le(at + 8) as usize;
+        }
+        at += le(at + 4) as usize;
+    }
+    panic!("no signature");
+}
+
+// The install step puts libIconQueue into m27aot's iconservicesagent: with and without it the agent is listed as
+// m27aot's output, anything else at its path still ends the build, and the library (not Apple's) stays out.
+#[test]
+fn the_agent_with_the_icon_queue_is_listed() {
+    use anathema_rootapply::iconqueue::{patch, AGENT, LIBRARY, LIBRARY_BYTES};
+    let mut img = vec![0u8; 3 * PAGE];
+    for (at, v) in [(0, 0xfeed_facfu32), (4, 0x0100_0007), (8, 3), (12, 2), (16, 2), (20, 72), (32, 0x1d), (36, 16), (40, 3 * PAGE as u32), (48, 0xc), (52, 56), (56, 24)] {
+        img[at..at + 4].copy_from_slice(&v.to_le_bytes());
+    }
+    img[72..98].copy_from_slice(b"/usr/lib/libSystem.B.dylib");
+    let (agent, _) = macho_with(&img, ADHOC);
+    let queued = patch(&agent).unwrap();
+    let rel = &AGENT[1..];
+    let (_p, aot) = payload(&[(rel, &agent)]);
+    for a in [&agent, &queued] {
+        let t = Tree::new("queue");
+        t.put(rel, a);
+        t.put(&LIBRARY[1..], LIBRARY_BYTES);
+        let (entries, rows) = tc::build(t.0.as_path(), &aot, None::<&std::path::Path>, 1).unwrap();
+        assert_eq!(class_of(&rows, rel), [&Class::M27aot]);
+        assert!(matches!(class_of(&rows, &LIBRARY[1..])[..], [Class::Out(_)]));
+        assert_eq!(entries.len(), 1);
+    }
+    let mut other = img.clone();
+    other[2 * PAGE] = 1;
+    let t = Tree::new("queue");
+    t.put(rel, &macho_with(&other, ADHOC).0);
+    assert!(tc::build(t.0.as_path(), &aot, None::<&std::path::Path>, 1).is_err());
+}

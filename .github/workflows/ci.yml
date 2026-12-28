@@ -149,7 +149,7 @@ jobs:
       - run: cargo test --locked -p anathema-bootlog
       - name: Updater (signed ESP updates)
         if: runner.os != 'Windows'
-        run: cargo test --locked -p anathema-update
+        run: cargo test --locked -p anathema-update -p anathema-driver
       - name: Check diagnostic image and interrupted saves
         if: runner.os == 'Linux'
         run: |
@@ -375,6 +375,12 @@ jobs:
         run: tools/m27/r273/usb/test-esp-check.sh
       - name: Boot logger utility selection
         run: python3 -B tools/m27/r273/pipeline/test_bootlog_tools.py
+      - name: Test the shared cache's text patch (OpenCL without a CPU engine)
+        run: python3 -B tools/m27/r273/pipeline/test_gen_cache.py
+      - name: Test the shared cache's rule for system folders
+        run: python3 -B tools/m27/r273/pipeline/test_sysfolders.py
+      - name: Core Image in WindowServer (its code, run here)
+        run: python3 -B tools/m27/r273/pipeline/test_cisoft.py
       - name: python scripts
         shell: python
         run: |

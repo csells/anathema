@@ -21,8 +21,11 @@ one() {
 cmp "$K/AnathemaAccel/AnaScanout.h" "$K/AnathemaFB/AnaScanout.h"
 
 one AnathemaPS2 test.cpp
+# the Wi-Fi driver's off switch (boot argument anx_off)
+one shared tests/anx_off_test.cpp
 one AnathemaFB test.cpp
 one AnathemaFB busymarks_test.cpp
+one AnathemaFB guest_account_test.cpp
 one AnathemaAccel test.cpp
 one AnathemaAMDGPIO test.cpp
 one AnathemaCPPC test.cpp
@@ -37,10 +40,14 @@ echo "== AnathemaACPIPlatform/ssealign/tests/run.sh"
 bash "$K/AnathemaACPIPlatform/ssealign/tests/run.sh" 5000 30
 echo "== AnathemaAMFI/tests/run.sh"
 ANX_SANITIZE=1 bash "$K/AnathemaAMFI/tests/run.sh"
+echo "== AnathemaSandbox/tests/run.sh"
+ANX_SANITIZE=1 bash "$K/AnathemaSandbox/tests/run.sh"
 echo "== AnathemaHDA/test/run.sh"
 # clang: gcc does not take a cast as a case label, which OpenBSD's azalia has
 CC=clang bash "$K/AnathemaHDA/test/run.sh" >/dev/null
 echo "ok"
 echo "== AnathemaWiFi/test/run.sh"
 bash "$K/AnathemaWiFi/test/run.sh"
+echo "== shared/tests/run.sh"
+CC=clang bash "$K/shared/tests/run.sh"
 echo "all kext host tests passed"

@@ -2,13 +2,27 @@
 
 ## What works, in short
 
-For the installer 0.1.2 (beta 1). Problems and what to try are in [troubleshooting](troubleshooting.md).
+For the installer 0.1.3 (beta). Problems and what to try are in [troubleshooting](troubleshooting.md).
 
-- **Processor:** Intel from the 4th to the 10th generation works best. AMD Ryzen is experimental. 12th to 14th generation Intel and low-power Pentium, Celeron and Atom chips most likely stop while macOS starts.
+- **Processor:** Intel from the 4th to the 10th generation works best. AMD Ryzen is experimental. 11th to 14th generation Intel chips have new start code in 0.1.3, tried only with simulated processors in virtual machines, not on a real PC. Low-power Pentium, Celeron and Atom chips most likely stop while macOS starts.
 - **BIOS:** if Windows on the PC uses BitLocker, save its recovery key first (Windows can ask for it afterwards). Then: UEFI, Secure Boot off, Resize BAR off.
 - **Graphics:** not accelerated on most PCs. The drivers that draw with the graphics card are in development and not in this installer.
-- **Network:** use an Ethernet cable. Built-in Wi-Fi doesn't work yet. Realtek 2.5 Gbit Ethernet (RTL8125) doesn't work in 0.1.2.
-- **Laptops:** built-in keyboards and touchpads don't work yet.
+- **Network:** use an Ethernet cable. Built-in Wi-Fi is [new](#wi-fi-cards): slow and for some cards only. Earlier builds of the drivers have joined networks on real PCs; the 0.1.3 build has not run on one. Realtek 2.5 Gbit Ethernet (RTL8125) has a new driver in 0.1.3. We have seen it work on one real PC, at 1 Gbit. If yours doesn't work, use another network adapter and tell us.
+- **Laptops:** drivers for many built-in laptop keyboards and touchpads are included. We have tried this version's drivers only on simulated laptops, so keep a USB keyboard and mouse ready.
+
+## Wi-Fi cards
+
+Marked "New", slow (at most 54 Mbit/s on paper: no 802.11n or faster, no 6 GHz). The firmware is not in the installer: it shows the maker's licence and downloads the files on your PC after a yes. After a no, macOS works and Wi-Fi stays off. The driver is installed only on a PC that has one of these cards during the installation: after adding a card, or moving the drive to another PC, install again. A hidden network does not come back by itself after its access point was away for about a minute; opening the Wi-Fi settings brings it back.
+
+| Cards | Driver | State | What we know |
+| --- | --- | --- | --- |
+| Intel AC 9260, 9560, AX200, AX201, AX203, AX210, AX211 | AnxWiFi80211 | Joined on a real PC with an earlier build (9462) | Earlier versions: one Intel 9462 joined a network on a real PC, and one AX201 in a virtual machine joined a WPA2 network from System Settings at 12 to 15 Mbit/s. The other cards only on models. |
+| MediaTek MT7921, MT7922 (AMD RZ608, RZ616) | AnxWiFi80211 | Joined on a real PC with an earlier build (MT7921) | MT7922 on a model only. |
+| Qualcomm WCN6855, QCA6390 | AnxWiFi80211 | Tried on a model only | |
+| Realtek RTL8852CE | AnxWiFi80211 | Joined on a real PC with an earlier build | |
+| Intel cards older than the AC 9260, Realtek RTL8851BE, 8852AE, 8852BE, 8922AE | none | Not supported | The hardware check says so. |
+
+If macOS stops while it starts since you have such a card in the PC, open `anathema\xargs.txt` on the boot partition and add a space and `anx_off=io80211` at the end of its one line: it turns the Wi-Fi driver off.
 
 ## Real PCs, December 20 to 23, 2026
 
@@ -26,7 +40,7 @@ These are reports from testers, mostly not repeated by us. They used different b
 | HP laptop from 2017, beside Windows | Desktop | 0.1.1. Built-in keyboard and touchpad dead, USB keyboard works. White wallpaper. |
 | ASUS Vivobook M513UA, Ryzen 5 5500U | Booted | No keyboard or touchpad. |
 | Lenovo ThinkPad T14s Gen 2 AMD, Ryzen 7 PRO 5850U | Desktop | Keyboard and trackpad dead. |
-| MacBook Pro 2019 (16 inch) | Booted from USB | Needs a changed loader for the T2 chip. It is on `main`, not in 0.1.2. |
+| MacBook Pro 2019 (16 inch) | Booted from USB | Needs a changed loader for the T2 chip: not in 0.1.2, but in 0.1.3. |
 | HP 14 inch laptop, Core 3 100U (Raptor Lake) | Login window and desktop with local builds | Needs loader and driver changes that are not released. |
 | ASUS ROG Flow X13 | Start menu only | 19 of 19 starts went to Linux. macOS was not installed. |
 | Lenovo ThinkPad P1 Gen 7, Core Ultra 7 165H | Desktop | Local build, not released. Installed on the internal SSD; boots to the login window and the Finder desktop. Very slow (single core). Built-in Wi-Fi (Intel BE200) and trackpad don't work; USB keyboard/mouse do. Needs loader changes and out-of-band patches that are not released. |
@@ -118,13 +132,13 @@ Set `M27_HDA=1` in step 70 to include [AnathemaHDA](../tools/m27/kext/AnathemaHD
 With `M27_NET=1`, choose `M27_WIFI=native` for a macOS Wi-Fi interface or `M27_WIFI=intel` for an Ethernet interface over the radio. The [drivers](../tools/m27/kext/AnxWiFi80211/README.md) share chip code. Firmware is embedded at build time. Keep real network passwords out of images and boot arguments.
 
 - Intel includes the AX200/201/101/203/210/211 and Wireless-AC 9260/9560/9462/9461 families.
-- Portable step 70 adds MediaTek MT7921/MT7922 with `M27_WIFI_MT76=1` and Qualcomm WCN6855/QCA6390 with `M27_WIFI_QWX=1`.
+- Portable step 70 adds MediaTek MT7921/MT7922 with `M27_WIFI_MT76=1` and Qualcomm WCN6855/QCA6390 with `M27_WIFI_QWX=1`, Realtek RTL8852CE with `M27_WIFI_RTW89=1`.
 
 The [reported tests](../PROGRESS.md#2026-12-15) used emulated cards. Physical radios, Bluetooth pairing and 6 GHz require separate verification.
 
 ### Laptops and sleep
 
-A laptop's own keyboard and touchpad should work, but have not been tried on every laptop: keep a USB keyboard and mouse at hand. The drivers cover PS/2 and HID over I2C (Intel, AMD). Two-finger scrolling depends on the touchpad's mouse mode, and there are no gestures. If one stays dead, send the lines of `ioreg -l -w0 | grep -E 'Anathema(PS2|I2CHID|AMDGPIO) state'`.
+Drivers for many built-in laptop keyboards and touchpads are included. We have tried this version's drivers only on simulated laptops, so keep a USB keyboard and mouse ready. The drivers cover PS/2 and HID over I2C (Intel, AMD). Two-finger scrolling depends on the touchpad's mouse mode, and there are no gestures. If one stays dead, send the lines of `ioreg -l -w0 | grep -E 'Anathema(PS2|I2CHID|AMDGPIO) state'`.
 
 Portable step 70 offers `M27_LAPTOP=1` for battery, lid and backlight. The [platform tests](../tools/m27/drivers/PLATFORM.md) used QEMU models for battery, AC power, lid events, PS/2 typing and I2C touchpad input. In S3 tests, opening the lid woke the guest. Closing it did not trigger sleep. Record the display driver and wake source.
 

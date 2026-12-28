@@ -5,6 +5,7 @@ use crate::core::{self, CoreEvent, Running};
 use crate::eta::{self, Estimator};
 use crate::model::*;
 use crate::platform::{DriveError, JoinError, Platform, Target};
+use crate::private::{self, Private};
 use sha2::{Digest, Sha256};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Sender};
@@ -24,7 +25,7 @@ pub enum Cmd {
     LicenceFetch,
     Disks,
     /// The user confirmed erasing this disk, having agreed to the licence with this digest.
-    InstallStart { disk: Disk, licence_sha256: String, macos: Option<u64>, place: Place },
+    InstallStart { disk: Disk, licence_sha256: String, firmware: Vec<String>, macos: Option<u64>, place: Place },
     /// The user confirmed erasing a drive that holds only an unfinished installation of ours.
     EraseUnfinished(Disk),
     /// look at what "Put my other system first" would do, do it (or undo it)
@@ -56,8 +57,11 @@ pub struct Shared {
     account_cv: Condvar,
     stop: AtomicBool,
     core: Running,
+    firmware_core: Running,
     target: Mutex<Option<Target>>,
     licence_sha: Mutex<String>,
+    /// the firmware licences that were agreed to
+    firmware_sha: Mutex<Vec<String>>,
     macos_size: Mutex<Option<u64>>,
     busy_net: AtomicBool,
     /// the newest network command that arrived while another one was under way; it runs when that one ends
@@ -69,6 +73,8 @@ pub struct Shared {
     busy_install: AtomicBool,
     /// what must never be written anywhere: the account password, Wi-Fi keys
     secrets: Mutex<Vec<String>>,
+    /// what must not be in a log: names, networks, serial numbers
+    private: Mutex<Private>,
 }
 
 #[derive(Clone)]
@@ -110,15 +116,26 @@ impl Shared {
             text
         }
     }
+    /// A line for a log: without secrets and without what is about a person. Every line of every log goes through here
+    /// before it is kept or written anywhere.
+    pub fn clean(&self, text: String) -> String {
+        let text = self.scrub(text);
+        {
+            let s = self.state.lock().unwrap();
+            self.private.lock().unwrap().learn(&s);
+        }
+        let p = self.private.lock().unwrap();
+        text.split('\n').map(|l| p.hide(l)).collect::<Vec<_>>().join("\n")
+    }
     pub fn log(&self, level: &'static str, text: impl Into<String>) {
         let t = self.now();
-        let text = self.scrub(text.into());
+        let text = self.clean(text.into());
         eprintln!("[{t:8.2}] {level}: {text}");
         self.set(|s| s.log.push(t, Source::Installer, level, text));
     }
     fn core_log(&self, level: &'static str, text: impl Into<String>) {
         let t = self.now();
-        let text = self.scrub(text.into());
+        let text = self.clean(text.into());
         self.set(|s| s.log.push(t, Source::Core, level, text));
     }
     fn raw_event(&self, line: &str) {
@@ -147,8 +164,10 @@ impl Backend {
             account_cv: Condvar::new(),
             stop: AtomicBool::new(false),
             core: Running::default(),
+            firmware_core: Running::default(),
             target: Mutex::new(None),
             licence_sha: Mutex::new(String::new()),
+            firmware_sha: Mutex::new(vec![]),
             macos_size: Mutex::new(None),
             busy_net: AtomicBool::new(false),
             net_next: Mutex::new(None),
@@ -157,6 +176,7 @@ impl Backend {
             busy_hw: AtomicBool::new(false),
             busy_install: AtomicBool::new(false),
             secrets: Mutex::new(vec![]),
+            private: Mutex::new(Private::default()),
         });
         let (ram, cpus, battery) = sh.platform.machine();
         let tr = sh.platform.translator();
@@ -268,7 +288,8 @@ fn run(sh: &Arc<Shared>, cmd: Cmd) {
                 s.disks_loaded = true;
             });
         }
-        Cmd::InstallStart { disk, licence_sha256, macos, place } => guarded(&sh.busy_install, || {
+        Cmd::InstallStart { disk, licence_sha256, firmware, macos, place } => guarded(&sh.busy_install, || {
+            *sh.firmware_sha.lock().unwrap() = firmware;
             *sh.licence_sha.lock().unwrap() = licence_sha256;
             *sh.macos_size.lock().unwrap() = macos;
             sh.set(|s| s.install.place = place);
@@ -342,6 +363,7 @@ fn run(sh: &Arc<Shared>, cmd: Cmd) {
         Cmd::InstallRetry => guarded(&sh.busy_install, || install(sh, None)),
         Cmd::InstallAccount(a) => {
             sh.secret(&a.password);
+            sh.private.lock().unwrap().account(&a.user, &a.full_name);
             sh.set(|s| {
                 s.install.user = a.user.clone();
                 s.install.full_name = a.full_name.clone();
@@ -352,6 +374,7 @@ fn run(sh: &Arc<Shared>, cmd: Cmd) {
         Cmd::InstallStop => {
             sh.stop.store(true, Ordering::SeqCst);
             sh.core.stop();
+            sh.firmware_core.stop();
             sh.account_cv.notify_all();
             // nothing is running (a failure is on the screen): tear down here
             if !sh.busy_install.load(Ordering::SeqCst) {
@@ -654,7 +677,7 @@ fn wifi_join(sh: &Arc<Shared>, net: WifiNet, password: &str) {
         s.net.wifi.joining = Some(net.ssid.clone());
         s.net.wifi.error = None;
     });
-    sh.log("info", format!("wifi: joining \"{}\"", net.ssid));
+    sh.log("info", format!("wifi: joining a network ({:?}, signal {} %)", net.security, net.signal));
     let r = sh.platform.wifi_join(&iface, &net, password);
     match r {
         Ok(()) => {
@@ -669,16 +692,13 @@ fn wifi_join(sh: &Arc<Shared>, net: WifiNet, password: &str) {
             });
         }
         Err(e) => {
+            sh.log("warn", format!("wifi: not joined: {e:?}"));
             let text = match e {
                 JoinError::WrongPassword => "That password did not work. Check it and try again.".to_string(),
                 JoinError::NotFound => format!("\"{}\" is no longer in range.", net.ssid),
                 JoinError::Timeout => format!("\"{}\" did not answer in time. Try again, or move closer to the router.", net.ssid),
-                JoinError::Other(t) => {
-                    sh.log("warn", format!("wifi: joining failed: {t}"));
-                    format!("Couldn’t join \"{}\". Check the password and try again, or use a cable.", net.ssid)
-                }
+                JoinError::Other(_) => format!("Couldn’t join \"{}\". Check the password and try again, or use a cable.", net.ssid),
             };
-            sh.log("warn", format!("wifi: {text}"));
             sh.set(|s| {
                 s.net.wifi.joining = None;
                 s.net.wifi.error = Some(text);
@@ -735,7 +755,7 @@ fn kernel_watch(sh: &Arc<Shared>) {
                 let low = l.to_lowercase();
                 if WORDS.iter().any(|w| low.contains(w)) {
                     let t = sh.now();
-                    let text = sh.scrub(format!("kernel: {}", l.trim()));
+                    let text = sh.clean(format!("kernel: {}", l.trim()));
                     sh.set(|s| s.log.push(t, Source::Kernel, "warn", text));
                 }
             }
@@ -909,6 +929,7 @@ fn licence_fetch(sh: &Arc<Shared>) {
         CoreEvent::Log { text, .. } | CoreEvent::Text(text) => sh.core_log("info", text),
         _ => {}
     });
+    let firmware = if matches!(r, Ok(3)) { firmware_terms(sh, &cache) } else { vec![] };
     let _ = std::fs::remove_dir_all(&cache);
     let lic = match (r, got) {
         // exit 3 is the core saying "here is the licence, nothing was downloaded"
@@ -927,7 +948,47 @@ fn licence_fetch(sh: &Arc<Shared>) {
     if let Licence::Failed(e) = &lic {
         sh.log("error", format!("licence: {e}"));
     }
-    sh.set(|s| s.licence = lic);
+    sh.set(|s| {
+        s.licence = lic;
+        s.firmware = firmware;
+    });
+}
+
+fn firmware_args(cmd: &core::CoreCmd, cache: String) -> Vec<String> {
+    let mut a = vec!["firmware".to_string(), "--cache".into(), cache];
+    if let Some(d) = &cmd.assets {
+        a.extend(["--assets".to_string(), d.display().to_string()]);
+    }
+    a
+}
+
+/// The licences of the firmware this PC's cards need. Whatever goes wrong here is no reason to stop: then nobody is
+/// asked, and the card stays without its firmware.
+fn firmware_terms(sh: &Arc<Shared>, cache: &std::path::Path) -> Vec<FirmwareTerms> {
+    let cmd = sh.platform.core();
+    let mut terms = vec![];
+    let r = core::run(&cmd, &firmware_args(&cmd, cache.display().to_string()), None, &Running::default(), &|l| sh.raw_event(l), &mut |e| match e {
+        CoreEvent::FirmwareLicence { sha256, text, card, bytes } => {
+            let digest: String = Sha256::digest(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
+            let maker = match card.split(':').next() {
+                Some("8086") => "Intel",
+                Some("14c3") => "MediaTek",
+                Some("17cb") => "Qualcomm",
+                Some("10ec") => "Realtek",
+                _ => "The maker",
+            };
+            if digest == sha256 && !text.trim().is_empty() {
+                terms.push(FirmwareTerms { maker, text: text.into(), sha256, bytes });
+            } else {
+                sh.log("warn", format!("firmware: {maker}'s licence does not match its checksum"));
+            }
+        }
+        CoreEvent::Error { code, text, .. } if code != "licence" => sh.core_log("warn", text),
+        CoreEvent::Log { text, .. } | CoreEvent::Text(text) => sh.core_log("info", text),
+        _ => {}
+    });
+    sh.log("info", format!("firmware: {} licences to ask about ({})", terms.len(), match r { Ok(c) => format!("exit {c}"), Err(e) => e }));
+    terms
 }
 
 /// `fetch --media` when the installer's USB drive has a copy of macOS.
@@ -1021,7 +1082,7 @@ impl Run<'_> {
     /// Runs one command of the core, turning its steps into stages. `first` is the stage it starts in.
     fn core(&self, args: Vec<String>, stdin: Option<&str>, first: &'static str) -> Result<(), ()> {
         let cmd = self.sh.platform.core();
-        self.sh.log("info", format!("core: {} {}", cmd.program.file_name().unwrap_or_default().to_string_lossy(), args.join(" ")));
+        self.sh.log("info", format!("core: {} {}", cmd.program.file_name().unwrap_or_default().to_string_lossy(), private::shown_args(&args)));
         // The stages that are running. An older core says only when a step begins, so a step ends the one before
         // it. A newer core says when each ends (`step_end`) and runs steps side by side: there a stage ends only
         // when the core says so, and several can be active at once. Such a core is known by the time in its first
@@ -1093,6 +1154,7 @@ impl Run<'_> {
                 if backend != "cranelift" {
                     // hours instead of minutes: stop rather than crawl
                     self.sh.core.stop();
+                    self.sh.firmware_core.stop();
                     *self.last_error.lock().unwrap() = Some(("translator".into(), format!("the build was about to translate with the slow \"{backend}\" backend"), "this installer image is faulty: report it".into()));
                 }
             }
@@ -1321,6 +1383,27 @@ fn install_steps(run: &Run, disk: &Disk, resume: bool) -> Result<(), String> {
     let cache = target.work.join("cache").display().to_string();
     let out = target.work.join("out");
 
+    // the cards' firmware comes beside macOS. It never fails the installation: a card without it is said in the log
+    let accepted = sh.firmware_sha.lock().unwrap().clone();
+    let beside = (!accepted.is_empty()).then(|| {
+        let (sh, cache) = (sh.clone(), cache.clone());
+        std::thread::spawn(move || {
+            let cmd = sh.platform.core();
+            let mut args = firmware_args(&cmd, cache);
+            args.extend(["--accept-licence".to_string(), accepted.join(",")]);
+            let r = core::run(&cmd, &args, None, &sh.firmware_core, &|l| sh.raw_event(l), &mut |e| match e {
+                CoreEvent::Error { text, .. } => sh.core_log("warn", text),
+                CoreEvent::Log { text, .. } | CoreEvent::Text(text) => sh.core_log("info", text),
+                _ => {}
+            });
+            match r {
+                Ok(0) | Ok(3) => sh.log("info", "firmware: downloaded"),
+                Ok(c) => sh.log("warn", format!("firmware: not downloaded (exit {c}); that card stays without it")),
+                Err(e) => sh.log("warn", format!("firmware: {e}")),
+            }
+        })
+    });
+
     // 2. the download starts now, while the account is still being typed
     let sha = sh.licence_sha.lock().unwrap().clone();
     let mut fetch = vec!["fetch".to_string(), "--cache".into(), cache.clone(), "--accept-license".into(), "--license-sha256".into(), sha];
@@ -1346,6 +1429,14 @@ fn install_steps(run: &Run, disk: &Disk, resume: bool) -> Result<(), String> {
             None => return Err("account".into()),
         }
     };
+
+    // the build puts the firmware onto the volume, so it has to be complete
+    if let Some(t) = beside {
+        let _ = t.join();
+        if stopped() {
+            return Err("account".into());
+        }
+    }
 
     // 4. the build
     let (_, cpus, _) = sh.platform.machine();
@@ -1406,18 +1497,11 @@ fn install_steps(run: &Run, disk: &Disk, resume: bool) -> Result<(), String> {
 }
 
 /// Copies the log onto the installer's USB drive, once an installation ended (done, stopped or failed) or the PC is
-/// switched off. The text is what the log screen shows: every password was cut out of it as it was written.
-/// The log as it may leave this PC: passwords never entered it, and names and serial numbers are masked.
+/// switched off. The text is what the log screen shows: passwords and names were left out of it as it was written.
 fn log_text(sh: &Arc<Shared>) -> String {
-    let s = sh.state.lock().unwrap();
-    let raw: String = s.log.lines.iter().map(|l| format!("{:9.1} {:9} {:5} {}\n", l.t, format!("{:?}", l.source), l.level, l.text)).collect();
-    let serials: Vec<String> = s.disks.iter().map(|d| d.serial.clone()).chain(s.install.disk.iter().map(|d| d.serial.clone())).collect();
-    let ssids: Vec<String> = s.net.wifi.nets.iter().map(|n| n.ssid.clone()).chain(s.net.wifi.connected.clone()).chain(s.net.wifi.joining.clone()).collect();
-    mask_log(&raw, &serials, &ssids, &{
-        let mut v = vec![s.install.user.clone(), s.install.full_name.clone()];
-        v.extend(s.install.full_name.split_whitespace().map(|w| w.to_string()));
-        v
-    })
+    let raw: Vec<String> = sh.state.lock().unwrap().log.lines.iter().map(|l| format!("{:9.1} {:9} {:5} {}\n", l.t, format!("{:?}", l.source), l.level, l.text)).collect();
+    // once more: a line from before a name was typed can have it
+    private::HEADER.to_string() + &sh.clean(raw.concat())
 }
 
 fn save_log(sh: &Arc<Shared>, reason: &str) {
@@ -1502,7 +1586,12 @@ fn keep_log(sh: &Arc<Shared>, done: &AtomicBool) {
             let dir = sh.target.lock().unwrap().as_ref().and_then(|t| sh.platform.log_dir(t));
             if let Some(dir) = dir {
                 let open = |n: &str| std::fs::OpenOptions::new().create(true).append(true).open(dir.join(n));
-                if let (Ok(a), Ok(b)) = (open("installer.log"), open("kernel.log")) {
+                if let (Ok(mut a), Ok(mut b)) = (open("installer.log"), open("kernel.log")) {
+                    for f in [&mut a, &mut b] {
+                        if f.metadata().is_ok_and(|m| m.len() == 0) {
+                            let _ = f.write_all(private::HEADER.as_bytes());
+                        }
+                    }
                     files = Some((a, b));
                     if !said {
                         said = true;
@@ -1516,6 +1605,7 @@ fn keep_log(sh: &Arc<Shared>, done: &AtomicBool) {
             next = sh.state.lock().unwrap().log.next;
             let (klines, kn) = sh.platform.kernel_log(knext);
             knext = kn;
+            let klines: Vec<String> = klines.into_iter().map(|l| sh.clean(l)).collect();
             let ok = log.write_all(lines.concat().as_bytes()).and_then(|_| log.sync_all()).and_then(|_| klog.write_all((klines.join("\n") + if klines.is_empty() { "" } else { "\n" }).as_bytes())).and_then(|_| klog.sync_all());
             if ok.is_err() {
                 // the partition went away under us (the installation is being finished or given up): stop quietly
@@ -1525,7 +1615,8 @@ fn keep_log(sh: &Arc<Shared>, done: &AtomicBool) {
         if last {
             break;
         }
-        for _ in 0..20 {
+        // the drive is there soon after the start: the file begins with it, not seconds later
+        for _ in 0..if files.is_none() { 1 } else { 20 } {
             if done.load(Ordering::SeqCst) {
                 break;
             }

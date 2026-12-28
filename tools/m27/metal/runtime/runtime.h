@@ -19,8 +19,13 @@
 struct AnaMem {
 	AnaAlloc a;
 	bool recycled = false; // from AnaVk::takeRecycled: goes back there
+	void (^gone)(void) = nil; // the program's own pages: nobody uses them any more
 	explicit AnaMem(const AnaAlloc &x) : a(x) {}
-	~AnaMem() { recycled ? AnaVk::get()->giveRecycled(a) : AnaVk::get()->free(a); }
+	~AnaMem()
+	{
+		recycled ? AnaVk::get()->giveRecycled(a) : AnaVk::get()->free(a);
+		if (gone) gone();
+	}
 };
 using AnaMemRef = std::shared_ptr<AnaMem>;
 
@@ -46,7 +51,7 @@ using AnaMemRef = std::shared_ptr<AnaMem>;
 @property(nonatomic, readonly) AnaMemRef mem;
 @property(nonatomic, readonly) NSUInteger length;
 @property(nonatomic, readonly) MTLResourceOptions resourceOptions;
-@property(nonatomic, readonly) void *clientBytes; // newBufferWithBytesNoCopy: the client's pages (copied in/out)
+@property(nonatomic, readonly) void *clientBytes; // newBufferWithBytesNoCopy: the client's pages, when they are copied in and out
 - (instancetype)initWithDevice:(AnaDevice *)d length:(NSUInteger)len options:(MTLResourceOptions)opt bytes:(const void *)bytes
                          noCopy:(void *)noCopy deallocator:(void (^)(void *, NSUInteger))dealloc;
 @end

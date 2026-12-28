@@ -3,6 +3,7 @@
 extern crate alloc;
 
 pub mod acpi;
+pub mod added;
 pub mod boot_data;
 pub mod builtin;
 pub mod dt;
@@ -26,6 +27,7 @@ pub mod twin;
 pub mod update;
 pub mod usbmap;
 pub mod xhci;
+pub mod zerodiv;
 
 /// A one-shot switch file (`\anathema\xpoweroff`): true only if it was there and is really gone after the delete,
 /// so a file the loader cannot delete (read-only or broken FAT) never makes it act on every start. `exists` gives None

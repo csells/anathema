@@ -13,14 +13,15 @@
 
 use anathema_xboot::macho::{find_symbols, parse_kernel, rd32, rd64, KBASE};
 use anathema_xboot::patches::{
-    amd_topology, amd_topology_patches, uneven_intel_topology_patches, UNKNOWN_INTEL_SITES, apply_dyn_patch_in_buf, apply_patch_in_buf, patch_tsc_ratio_site, Patch, PatchOutcome, AMD_CAVE_PA, AMD_PATCHES, AMFI_STANDIN_PATCHES,
+    amd_topology, amd_topology_patches, apply_dyn_patch_in_buf, apply_patch_in_buf, patch_tsc_ratio_site, Patch, PatchOutcome, AMD_CAVE_PA, AMD_PATCHES, AMFI_STANDIN_PATCHES,
     CP2_PA, CP_INIT_PA, CP_PA, CP_TEXT_INIT_PA, CSR_INTERNAL_PATCHES, DEBUG_BUF_BASE_PA, DEBUG_BUF_INIT_VA,
-    EARLY_VM_PATCHES, FIXED_LOCATOR_PA, KEXTD_BUSY_PATCHES, KPUTC_CAVE_PA, KPUTC_SITE_BYTES, KPUTC_SITE_PA,
+    EARLY_NMI_PATCHES, EARLY_VM_PATCHES, FIXED_LOCATOR_PA, KEXTD_BUSY_PATCHES, KPRINTF_PATCHES, KPUTC_CAVE_PA, KPUTC_SITE_BYTES, KPUTC_SITE_PA,
     LOAD_INIT_PA, MARKER_MAGIC, MSGBUF_PA, MSG_MAGIC, NOKEXT_PATCHES, PE_KPUTC_PA, TSC_RATIO_SITE_PA, VM_MAP_EXEC_PA,
     WORK_INTERVAL_PATCHES, AMD_BACK_PA, AMD_SITE_PA, CPUID_FAMILY_PA, CPUID_MODEL_PA, CPUID_STEPPING_PA,
-    PLATFORM_UUID_DONE_PA, LOCK_PANIC_TIMEOUT, LOCK_PANIC_TIMEOUT_PA, VM_LOCK_PANIC_PATCHES,
+    PLATFORM_UUID_DONE_PA, tsc_leaf15_patch, AmdTopology, LOCK_PANIC_TIMEOUT, LOCK_PANIC_TIMEOUT_PA, VM_LOCK_PANIC_PATCHES,
 };
 
+use anathema_xboot::zerodiv::GUARDED_DIVS;
 use anathema_xboot::ssealign::{SSE_CAVE_LEN, SSE_CAVE_PA, USER_TRAP_BYTES, USER_TRAP_PA};
 
 /// Every kernel address the loader and its stubs use: (physical address, symbol, offset into it). Many patches expect a
@@ -46,6 +47,8 @@ const ADDRESSES: &[(u64, &str, u64)] = &[
     (0x3a4c00, "_vm_protect", 0x0),
     (0x3b5800, "_strlen", 0x0),
     (0x3d6810, "_pmap_create_options", 0x0),
+    (0x3d6cd8, "_pmap_cpu_init", 0x28),
+    (0x3d773e, "_pmap_bootstrap", 0x27e),
     (0x3d8f20, "_x86_64_protect_data_const", 0x0),
     (0x3e59c4, "_cpu_syscall_init", 0x14),
     (0x3e59fe, "_cpu_syscall_init", 0x4e),
@@ -74,6 +77,7 @@ const ADDRESSES: &[(u64, &str, u64)] = &[
     (0x403b19, "_tsc_init", 0x1f9),
     (0x403b55, "_tsc_init", 0x235),
     (0x403b5e, "_tsc_init", 0x23e),
+    (0x403c60, "_tsc_init", 0x340),
     (0x403d8d, "_tsc_init", 0x46d),
     (0x4043fc, "_commpage_post_ucode_update", 0x38c),
     (0x404440, "_commpage_populate", 0x0),
@@ -86,6 +90,7 @@ const ADDRESSES: &[(u64, &str, u64)] = &[
     (0x41e020, "_xcpm_bootstrap", 0x0),
     (0x41eb00, "_xcpm_init", 0x0),
     (0x45f2e0, "_random", 0x0),
+    (0x6c7702, "_tcp_prr_update", 0xb2),
     (0x7c05db, "_csrctl", 0x7b),
     (0x7e6895, "_proc_exec_switch_task", 0x1045),
     (0x7e6e04, "_proc_exec_switch_task", 0x15b4),
@@ -121,6 +126,7 @@ const ADDRESSES: &[(u64, &str, u64)] = &[
     (0xa8ce30, "_IOTaskGetEntitlement", 0x0),
     (0xabeac0, "_PE_get_primary_kc_format", 0x20),
     (0xabfabb, "_kprintf", 0x27b),
+    (0xabfeaa, "_serial_init", 0xba),
     (0xac25b0, "_mac_policy_register", 0x0),
     (0xb04876, "_thread_corpse_continue", 0x12c6),
     (0xb07144, "_device_pager_data_initialize", 0x674),
@@ -128,6 +134,7 @@ const ADDRESSES: &[(u64, &str, u64)] = &[
     (0xb0b54b, "_i386_init", 0x7b),
     (0xb0ba2b, "_i386_init", 0x55b),
     (0xb0c73d, "_csblob_entitlements_dictionary_set", 0x11d),
+    (0xb1566f, "__ZN14IOPMrootDomain20panicWithShutdownLogEj", 0x133),
     (0xe78de8, "_lock_panic_timeout", 0x0),
     (0xe90ee8, "_msgbuf", 0x0),
     (0xe9ab48, "_debug_buf_base", 0x0),
@@ -153,8 +160,8 @@ const ADDRESSES: &[(u64, &str, u64)] = &[
 /// the addresses in use: patch tables, hook constants, the AMFI stand-in's functions and the literals in tools/xcp
 fn addresses_in_use() -> Vec<u64> {
     let mut va: Vec<u64> = [
-        EARLY_VM_PATCHES, AMFI_STANDIN_PATCHES, CSR_INTERNAL_PATCHES, KEXTD_BUSY_PATCHES, WORK_INTERVAL_PATCHES, AMD_PATCHES,
-        NOKEXT_PATCHES, VM_LOCK_PANIC_PATCHES,
+        EARLY_VM_PATCHES, EARLY_NMI_PATCHES, AMFI_STANDIN_PATCHES, CSR_INTERNAL_PATCHES, KEXTD_BUSY_PATCHES, WORK_INTERVAL_PATCHES, AMD_PATCHES,
+        NOKEXT_PATCHES, VM_LOCK_PANIC_PATCHES, KPRINTF_PATCHES,
     ]
     .iter()
     .flat_map(|l| l.iter())
@@ -162,6 +169,7 @@ fn addresses_in_use() -> Vec<u64> {
     .filter(|p| p.expect.iter().any(|&b| b != 0))
     .map(|p| p.va)
     .chain(amd_topology_patches(&amd_topology(12, 2, 12)).iter().map(|p| p.va))
+    .chain(tsc_leaf15_patch(0xa0655, 0, 0, 0, 1).iter().map(|p| p.va))
     .collect();
     va.extend(
         [
@@ -172,6 +180,7 @@ fn addresses_in_use() -> Vec<u64> {
         .map(|pa| KBASE + pa),
     );
     va.push(DEBUG_BUF_INIT_VA);
+    va.extend(GUARDED_DIVS.iter().map(|d| d.site_va()));
     for f in ["commpage_stub.c", "commpage_enter.c", "loadkexts.c"] {
         let path = format!("{}/../../tools/xcp/{f}", env!("CARGO_MANIFEST_DIR"));
         let c = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("cannot read {path}: {e}"));
@@ -274,10 +283,12 @@ fn every_patch_applies_in_loader_order() {
         &mut img,
         &[
             EARLY_VM_PATCHES,
+            EARLY_NMI_PATCHES,
             AMFI_STANDIN_PATCHES,
             CSR_INTERNAL_PATCHES,
             KEXTD_BUSY_PATCHES,
             WORK_INTERVAL_PATCHES,
+            KPRINTF_PATCHES,
             VM_LOCK_PANIC_PATCHES,
             AMD_PATCHES,
         ],
@@ -314,6 +325,10 @@ fn hook_sites_match_and_caves_are_empty() {
     );
     assert_eq!(at(LOAD_INIT_PA, 8), [0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56]);
     assert_eq!(at(USER_TRAP_PA, 6), USER_TRAP_BYTES);
+    for d in GUARDED_DIVS {
+        assert_eq!(&img[d.site as usize..d.site as usize + d.expect.len()], d.expect, "{}", d.why);
+        assert!(is_zero(&img, d.cave, d.code.len()), "the cave of a guarded division is not empty");
+    }
     assert!(is_zero(&img, SSE_CAVE_PA, SSE_CAVE_LEN), "misaligned sse cave is not empty");
     assert_eq!(at(CP_INIT_PA, 5), [0x55, 0x48, 0x89, 0xe5, 0x83]);
     assert_eq!(at(CP_TEXT_INIT_PA, 5), [0x55, 0x48, 0x89, 0xe5, 0x83]);
@@ -333,14 +348,16 @@ fn hook_sites_match_and_caves_are_empty() {
     assert_eq!(rd32(&img, MSGBUF_PA as usize), MSG_MAGIC);
     assert_eq!(rd64(&img, DEBUG_BUF_BASE_PA as usize), DEBUG_BUF_INIT_VA);
     assert_eq!(rd64(&img, DEBUG_BUF_BASE_PA as usize + 8), DEBUG_BUF_INIT_VA);
-    disjoint(&[
+    let mut ranges = vec![
         ("misaligned sse cave", SSE_CAVE_PA, SSE_CAVE_PA + SSE_CAVE_LEN as u64),
         ("kprintf cave", KPUTC_CAVE_PA, KPUTC_CAVE_PA + 51),
         ("early vm stubs", 0xc4_d700, 0xc4_d800 + 197),
         ("commpage stub", CP_PA, CP_PA + cp.len() as u64),
         ("commpage enter stub", CP2_PA, CP2_PA + cp2.len() as u64),
         ("amd cpuid spoof cave", AMD_CAVE_PA, AMD_CAVE_PA + 26),
-    ]);
+    ];
+    ranges.extend(GUARDED_DIVS.iter().map(|d| ("guarded division cave", d.cave, d.cave + d.code.len() as u64)));
+    disjoint(&ranges);
 }
 
 #[test]
@@ -370,7 +387,8 @@ fn xmark_sites_match_and_caves_are_empty() {
     }
     // and none of them sits on a stub the loader writes itself (the 0xc4d700 early vm stubs, the commpage stubs)
     let (cp, cp2) = (asset("xcp.bin"), asset("xcp2.bin"));
-    let loader = [(SSE_CAVE_PA, SSE_CAVE_PA + SSE_CAVE_LEN as u64), (KPUTC_CAVE_PA, KPUTC_CAVE_PA + 51), (0xc4_d700u64, 0xc4_d800 + 197), (CP_PA, CP_PA + cp.len() as u64), (CP2_PA, CP2_PA + cp2.len() as u64), (AMD_CAVE_PA, AMD_CAVE_PA + 26)];
+    let mut loader = vec![(SSE_CAVE_PA, SSE_CAVE_PA + SSE_CAVE_LEN as u64), (KPUTC_CAVE_PA, KPUTC_CAVE_PA + 51), (0xc4_d700u64, 0xc4_d800 + 197), (CP_PA, CP_PA + cp.len() as u64), (CP2_PA, CP2_PA + cp2.len() as u64), (AMD_CAVE_PA, AMD_CAVE_PA + 26)];
+    loader.extend(GUARDED_DIVS.iter().map(|d| (d.cave, d.cave + d.code.len() as u64)));
     for (lo, hi, i) in &caves {
         for (a, z) in &loader {
             assert!(hi <= a || z <= lo, "entry {i}: cave {lo:#x} overlaps a loader stub at {a:#x}");
@@ -388,22 +406,32 @@ fn amd_topology_patches_apply_after_the_static_ones() {
     }
 }
 
-/// what an intel cpu newer than comet lake gets: its patches apply, and it still reads its caches from leaf 4
 #[test]
-fn unknown_intel_patches_apply_and_keep_leaf_4() {
+fn hybrid_intel_patches_apply_with_the_msr_set() {
     let Some(mut img) = kernel_image() else { return };
-    let before = img.clone();
-    for va in UNKNOWN_INTEL_SITES {
-        let pt = AMD_PATCHES.iter().find(|p| p.va == va).unwrap();
-        assert_eq!(apply_patch_in_buf(&mut img[..], KBASE, pt), PatchOutcome::Applied, "{va:#x} {}", pt.why);
+    let msr: Vec<Patch> = AMD_PATCHES.iter().filter(|p| p.why.contains("msr") || p.why.contains("xcpm")).map(|p| Patch { va: p.va, expect: p.expect, replace: p.replace, why: p.why }).collect();
+    // the loader writes the made patches first
+    for pt in amd_topology_patches(&AmdTopology::FLAT) {
+        assert_eq!(apply_dyn_patch_in_buf(&mut img[..], KBASE, &pt), PatchOutcome::Applied, "{:#x} {}", pt.va, pt.why);
     }
-    let topo = uneven_intel_topology_patches();
-    assert_eq!(topo.len(), 3);
-    for pt in &topo {
-        assert_eq!(apply_dyn_patch_in_buf(&mut img[..], KBASE, pt), PatchOutcome::Applied, "{:#x} {}", pt.va, pt.why);
-    }
-    // cpuid_set_cache_info whole
-    assert_eq!(img[0x3e_8900..0x3e_8b00], before[0x3e_8900..0x3e_8b00]);
+    assert!(apply_lists(&mut img, &[&msr]).is_empty());
+}
+
+#[test]
+fn leaf15_patch_applies_and_keeps_the_rest_of_the_site() {
+    let Some(mut img) = kernel_image() else { return };
+    let hz = 3_600_000_000u64;
+    let pt = tsc_leaf15_patch(0xa0655, 0x16, 0, 0, hz).unwrap();
+    let at = (pt.va - KBASE) as usize;
+    let before = img[at..at + 64].to_vec();
+    assert_eq!(apply_dyn_patch_in_buf(&mut img[..], KBASE, &pt), PatchOutcome::Applied);
+    let now = &img[at..at + 64];
+    assert_eq!(now[..2], [0x48, 0xb8]);
+    assert_eq!(now[2..10], hz.to_le_bytes());
+    // the jump lands behind the second division, on the first byte the patch does not own
+    assert_eq!(now[10], 0xeb);
+    assert_eq!(12 + now[11] as usize, pt.expect.len());
+    assert_eq!(now[12..], before[12..]);
 }
 
 /// The AMFI stand-in and AnathemaAMFI's MAC policy fill interface slots by offset, so the offsets must be the ones
@@ -463,4 +491,23 @@ fn kext_patches_match_once() {
     let mut kc = std::fs::read(path).unwrap();
     assert_eq!(patch_xhci_intx(&mut kc), 1, "AppleUSBXHCIPCI::start");
     assert_eq!(patch_pci_10bit_tags(&mut kc), 1, "IOPCIFamily probeBusGated");
+}
+
+/// The loader's checks of a collection know Apple's real Quarantine.kext of 26C60's KDK (macOS 27.3) by its text, and miss
+/// it when it isn't there. A made-up collection (tests/boot_data.rs) can't show that.
+#[test]
+fn a_real_collection_passes_the_loaders_checks() {
+    use anathema_xboot::boot_data::{amfi_pairing, sandbox_pairing, QUARANTINE_POLICY_TEXT};
+    let Ok(path) = std::env::var("ANATHEMA_XKC") else {
+        println!("ANATHEMA_XKC not set, the loader's checks not tried on a real collection");
+        return;
+    };
+    let xcp3 = include_bytes!("../../anathema-setup/assets/xcp3.bin");
+    let mut kc = std::fs::read(path).unwrap();
+    amfi_pairing(&kc, true).unwrap();
+    assert!(sandbox_pairing(&kc, true, xcp3).unwrap().starts_with("AnathemaSandbox"));
+    let at: Vec<usize> = kc.windows(QUARANTINE_POLICY_TEXT.len()).enumerate().filter(|(_, w)| *w == QUARANTINE_POLICY_TEXT).map(|(i, _)| i).collect();
+    assert_eq!(at.len(), 1, "one policy of that name");
+    kc[at[0] + 1] = b'X';
+    assert!(sandbox_pairing(&kc, true, xcp3).unwrap_err().contains("Quarantine.kext"));
 }

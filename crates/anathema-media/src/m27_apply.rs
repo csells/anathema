@@ -585,13 +585,15 @@ fn contains(h: &[u8], n: &[u8]) -> bool {
     h.windows(n.len()).any(|w| w == n)
 }
 
-/// fix65: WindowServer's launchd plist gets one QuartzCore switch as its EnvironmentVariables. Without it the software
-/// renderer crashes in prepare_layers_roi; the four others it came with only forced full redraws (#314).
+/// fix65: WindowServer's launchd plist gets two QuartzCore switches as its EnvironmentVariables. Without the first the
+/// software renderer crashes in prepare_layers_roi; the four others it came with only forced full redraws (#314). Without
+/// the second screen sharing ended the session of a PC without a graphics driver.
 pub fn windowserver_env(t: &mut Tree) -> Result<()> {
     let rel = format!("{LD}/com.apple.WindowServer.plist");
     let (mut v, bin) = t.read_plist(&rel)?;
     dict_remove(&mut v, "EnvironmentVariables");
-    dict_set(&mut v, "EnvironmentVariables", Value::Dict(vec![("CA_DISABLE_OCCLUSION_CULLING".to_string(), Value::Str("1".into()))]))?;
+    let on = |k: &str| (k.to_string(), Value::Str("1".into()));
+    dict_set(&mut v, "EnvironmentVariables", Value::Dict(vec![on("CA_DISABLE_OCCLUSION_CULLING"), on("CA_DISABLE_WINDOW_FLATTENING")]))?;
     t.write_plist(&rel, &v, bin, 0o644)
 }
 
@@ -684,6 +686,21 @@ pub const DATAVOL_SH: &str = include_str!("../../../tools/m27/r273/pipeline/gues
 
 pub const BOOTFIX_PLIST: &str = include_str!("../../../tools/m27/r273/pipeline/guest/com.anathema.bootfix.plist");
 
+/// OpenCL's CPU engine for Mac Catalyst programs alone, under the name that opencl273 gave it in the shared cache. Core Image
+/// has no other renderer in them without Metal, and Maps ended within a minute. Source and build: tools/m27/r273/clcat.
+pub const CLCAT: &[u8] = include_bytes!("../../../tools/m27/r273/pipeline/guest/libxldcpuengine.dylib");
+
+/// Puts [`CLCAT`] where dyld looks first for a Catalyst program's libraries, and for no other program's.
+pub fn catalyst_opencl(t: &mut Tree) -> Result<()> {
+    t.say("== OpenCL's CPU engine for Mac Catalyst programs");
+    let dir = "System/iOSSupport/System/Library/Frameworks/OpenCL.framework";
+    t.put(&format!("{dir}/Libraries/libxldcpuengine.dylib"), CLCAT, 0o755)?;
+    for d in [dir.to_string(), format!("{dir}/Libraries")] {
+        t.set(&d, None, None, Some(0o755)); // root's mkdir -p, not the host umask
+    }
+    Ok(())
+}
+
 /// Holds bluetoothd's service name while bluetoothd is off, so that its clients ask once instead of thousands of times a
 /// second; it answers "nothing here". Source and build: tools/m27/r273/btstub.
 pub const BTSTUB: &[u8] = include_bytes!("../../../tools/m27/r273/pipeline/guest/anathema-btstub");
@@ -754,7 +771,7 @@ pub fn system_fixes(t: &mut Tree, autologin: bool) -> Result<()> {
     t.put("Library/LaunchDaemons/com.anathema.bootfix.plist", BOOTFIX_PLIST.replace("\r\n", "\n").as_bytes(), 0o644)
 }
 
-/// fix273sb, fix273ksa, fix273sa of apply.sh: what keeps the menu bar (apps' menus, clock, Control Center)
+/// fix273sb, fix273ksa of apply.sh: what keeps the menu bar (apps' menus, clock, Control Center)
 /// from drawing or lets a slow runningboardd stall WindowServer.
 pub fn menu_bar(t: &mut Tree) -> Result<()> {
     for d in ["Library/Preferences/FeatureFlags", "Library/Preferences/FeatureFlags/Domain"] {
@@ -778,14 +795,11 @@ pub fn menu_bar(t: &mut Tree) -> Result<()> {
         t.rename(KSA, &format!("{KSA}.disabled-by-anathema"))?;
         t.say(format!("moved {KSA} aside"));
     }
-    // siriactionsd checks that its sandbox took effect and exits 1 when it didn't (always: the sandbox stand-in keeps
-    // no state). launchd respawns it and ControlCenter's main thread blocks in a synchronous VoiceShortcutClient call
-    // while building its main menu, so the clock and Control Center item never appear. Without the job the lookup fails.
-    // Off for every account: an entry in disabled.501.plist only helped the first one.
+    // siriactionsd stays on (fix273sa is gone): it exits unless its sandbox denies its own profile cache, and
+    // AnathemaSandbox enforces its profile (kext/AnathemaSandbox calls.h anx_self_checker). With it off, Control
+    // Center's controls crashed (no VoiceShortcuts service).
     // fix273dd's Tahoe stand-ins (identityservicesd, sirittsd, AirPlayUIAgent, ...) are not here: this image has
     // m27aot builds of the 27.3 binaries in their place. modelmanagerd's m27aot build crashes too: off in apply.
-    t.say("== fix273sa: siriactionsd off for every account");
-    t.off(&format!("{LA}/com.apple.siriactionsd.plist"))?;
     // the same wait by another way: Control Center, calaccessd, communicationtrustd, CMFSyncAgent, dasd (see guest/apply.sh)
     t.say("== CMFSyncAgent off: Control Center waits for it");
     t.off(&format!("{LA}/com.apple.cmfsyncagent.plist"))?;
@@ -867,6 +881,35 @@ pub fn featureflags_wrapper(t: &mut Tree) -> Result<()> {
     t.put(F, FEATUREFLAGS.as_bytes(), 0o755)
 }
 
+/// The icons secinitd asks for wait behind everybody else's (tools/m27/r273/iconqueue): library and patched agent, or
+/// neither when the agent isn't the expected one.
+pub fn icon_queue(t: &mut Tree) -> Result<()> {
+    t.say("== icons for new containers after everybody else's");
+    let done = anathema_rootapply::iconqueue::install(t)?;
+    t.say(done);
+    Ok(())
+}
+
+impl anathema_rootapply::iconqueue::Files for Tree {
+    fn read(&self, path: &str) -> Result<Vec<u8>> {
+        fs::read(self.p(path)).with_context(|| format!("reading {path}"))
+    }
+    fn meta(&self, path: &str) -> Option<(u32, u32, u32)> {
+        let owner = |k: &str| self.meta.get(path.trim_matches('/')).and_then(|o| o.get(k)).and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+        let file = fs::symlink_metadata(self.p(path)).ok()?.is_file();
+        file.then_some((self.mode_of(path).ok()?.into(), owner("uid"), owner("gid")))
+    }
+    fn write(&mut self, path: &str, data: &[u8]) -> Result<()> {
+        let new = format!("{path}.new");
+        self.put(&new, data, 0o755)?;
+        self.set(&new, Some(0), Some(0), None);
+        self.rename(&new, path)
+    }
+    fn remove(&mut self, path: &str) -> Result<()> {
+        Tree::remove(self, path).map(drop)
+    }
+}
+
 /// Everything of apply.sh after the dyld caches, in its order. `now` = creation time for the new user.
 pub fn apply(t: &mut Tree, cfg: &Cfg, now: f64) -> Result<()> {
     let c = Creds::load(&cfg.payload.join("creds"))?;
@@ -877,6 +920,7 @@ pub fn apply(t: &mut Tree, cfg: &Cfg, now: f64) -> Result<()> {
 
     t.say("== dyld caches");
     install_caches(t, &cfg.payload)?;
+    catalyst_opencl(t)?;
     bluetooth_off(t)?;
     if let Some(d) = &cfg.donor_dslocal {
         t.say("== fix273b: system users and groups from the donor dslocal");
@@ -989,6 +1033,7 @@ pub fn apply(t: &mut Tree, cfg: &Cfg, now: f64) -> Result<()> {
         let (r, f) = l.split_once('\t').with_context(|| format!("bad list.tsv line {l:?}"))?;
         t.install(&pay(&format!("aot/{f}")), r, 0o755)?;
     }
+    icon_queue(t)?;
     // after the aot builds, as guest/apply.sh does: the 27.3 init_featureflags (installed just above) still aborts in
     // CarbonCore FSNode_VolumeMounted and launchd panics on that boot task, so it runs behind an exit-0 wrapper
     featureflags_wrapper(t)?;
@@ -1414,7 +1459,7 @@ mod tests {
         let (v, bin) = t.read_plist(&format!("{LD}/com.apple.WindowServer.plist")).unwrap();
         assert!(!bin);
         let Some(Value::Dict(e)) = v.get("EnvironmentVariables") else { panic!() };
-        assert_eq!(e.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>(), ["CA_DISABLE_OCCLUSION_CULLING"]);
+        assert_eq!(e.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>(), ["CA_DISABLE_OCCLUSION_CULLING", "CA_DISABLE_WINDOW_FLATTENING"]);
         assert!(v.get("Label").is_some());
     }
 
@@ -1456,7 +1501,7 @@ mod tests {
     }
 
     #[test]
-    fn menu_bar_flags_ksa_and_siriactionsd() {
+    fn menu_bar_flags_ksa_and_cmfsyncagent() {
         let tmp = Tmp::new("menubar");
         let mut t = Tree::new(&tmp.0);
         t.put(&format!("{KSA}/Contents/MacOS/KeyboardSetupAssistant"), b"x", 0o755).unwrap();
@@ -1488,8 +1533,8 @@ mod tests {
         }
         assert!(!t.exists(KSA) && t.exists(&format!("{KSA}.disabled-by-anathema/Contents/MacOS/KeyboardSetupAssistant")));
         assert_eq!(t.meta[&format!("{KSA}.disabled-by-anathema/Contents/MacOS/KeyboardSetupAssistant")]["mode"], 0o755);
-        // off for every account, with nothing kept per user
-        assert!(!t.exists(&siri) && t.exists(&format!("{siri}.off")));
+        // siriactionsd stays on (its sandbox is enforced by AnathemaSandbox), nothing kept per user
+        assert!(t.exists(&siri) && !t.exists(&format!("{siri}.off")));
         assert!(!t.exists("private/var/db/com.apple.xpc.launchd/disabled.501.plist"));
         let (da, _) = t.read_plist(DA_PREFS).unwrap();
         assert!(matches!(da.get("DADisableUnreadableNotification"), Some(Value::Bool(true))));
@@ -1497,9 +1542,9 @@ mod tests {
         assert!(matches!(das.get("pluggedInPredictionInterval"), Some(Value::Real(x)) if *x == 0.0));
         assert_eq!(t.mode_of(DAS_PREFS).unwrap(), 0o600);
         assert_eq!(t.meta[DA_PREFS]["mode"].as_u64(), Some(0o644));
-        // a second pass (KSA, siriactionsd and cmfsyncagent already moved) changes nothing and doesn't fail
+        // a second pass (KSA and cmfsyncagent already moved) changes nothing and doesn't fail
         menu_bar(&mut t).unwrap();
-        assert!(!t.exists(&siri) && t.exists(&format!("{siri}.off")));
+        assert!(t.exists(&siri) && !t.exists(&format!("{cmf}")) && t.exists(&format!("{cmf}.off")));
     }
 
     #[test]
@@ -1587,7 +1632,7 @@ mod tests {
     }
 
     #[test]
-    fn payload_caches_carry_the_11_patches() {
+    fn payload_caches_carry_the_patches() {
         // gen_cache.py PATCHES (new bytes); read-only check of the pipeline's finished caches
         let base = PathBuf::from(std::env::var("M27_WORK").unwrap_or_default()).join("payload/cache/System/Library/dyld");
         let main = base.join("dyld_shared_cache_x86_64");
@@ -1595,15 +1640,19 @@ mod tests {
             return eprintln!("skip: M27_WORK/payload/cache not found");
         }
         let h = |s: &str| (0..s.len() / 2).map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).unwrap()).collect::<Vec<u8>>();
-        let p: [(&str, u64, &str); 11] = [
+        let p: [(&str, u64, &str); 9] = [
             ("", 127225696, "31c0c3"), ("", 127452759, "9090"), ("", 96375315, "0f1f440000"), ("", 96377432, "7f"), ("", 96378832, "7f"),
-            ("", 287489933, "660f1f440000"), (".06", 546241129, "eb1c"), ("", 355342340, "31c0c390"), ("", 355353202, "31c0c390"),
-            ("", 239422004, "c3"), ("", 133768190, "eb10"),
+            ("", 287489933, "660f1f440000"),
+            ("", 239422004, "c3"), ("", 133768190, "eb10"), ("", 84627536, "0f1f840000000000"),
         ];
         for (suffix, off, new) in p {
             let f = PathBuf::from(format!("{}{suffix}", main.display()));
             assert!(check_patch(&f, off, &h(new)).unwrap(), "{} @ {off}", f.display());
             assert!(!check_patch(&f, off, &[0xAA, 0xBB]).unwrap());
+        }
+        // libsystem_secinit and libsystem_sandbox as Apple wrote them (were fix273m)
+        for (suffix, off, old) in [(".06", 546241129, "741c"), ("", 355342340, "554889e5"), ("", 355353202, "554889e5")] {
+            assert!(check_patch(&PathBuf::from(format!("{}{suffix}", main.display())), off, &h(old)).unwrap(), "{suffix} @ {off}");
         }
     }
 
@@ -1619,6 +1668,52 @@ mod tests {
         let mut d = crate::apfs_write::DirTree::new(&tmp.0, Some((0, 0)));
         d.load_overrides(&t.meta_json()).unwrap();
         assert_eq!(d.overrides["a"].gid, Some(7));
+    }
+
+    #[test]
+    fn catalyst_programs_get_opencls_engine_under_its_new_name() {
+        let tmp = Tmp::new("clcat");
+        let mut t = Tree::new(&tmp.0.join("root"));
+        let dir = "System/iOSSupport/System/Library/Frameworks/OpenCL.framework";
+        for _ in 0..2 {
+            catalyst_opencl(&mut t).unwrap();
+            assert_eq!(fs::read(t.p(&format!("{dir}/Libraries/libxldcpuengine.dylib"))).unwrap(), CLCAT);
+            for p in ["", "/Libraries", "/Libraries/libxldcpuengine.dylib"] {
+                assert_eq!(t.mode_of(&format!("{dir}{p}")).unwrap(), 0o755, "{p}");
+            }
+        }
+    }
+
+    // an agent that names a library which isn't there would not start at all
+    #[test]
+    fn the_icon_queue_stays_out_with_an_unknown_agent() {
+        use anathema_rootapply::iconqueue::{AGENT, LIBRARY};
+        let tmp = Tmp::new("iconqueue");
+        let mut t = Tree::new(&tmp.0.join("root"));
+        icon_queue(&mut t).unwrap();
+        assert!(!t.exists(AGENT) && !t.exists(LIBRARY));
+        t.put(&AGENT[1..], b"another agent", 0o755).unwrap();
+        icon_queue(&mut t).unwrap();
+        assert_eq!(fs::read(t.p(AGENT)).unwrap(), b"another agent");
+        assert!(!t.exists(LIBRARY));
+        assert!(t.log.iter().any(|l| l.contains("icon queue: left out")));
+    }
+
+    // m27aot's agent is Apple's code and not in the repo: the tests of anathema-rootapply have a made one
+    #[test]
+    fn the_icon_librarys_file_is_read_back_as_written() {
+        use anathema_rootapply::iconqueue::{Files, LIBRARY, LIBRARY_BYTES};
+        let tmp = Tmp::new("iconfile");
+        let mut t = Tree::new(&tmp.0.join("root"));
+        assert_eq!(Files::meta(&t, LIBRARY), None);
+        t.put(&LIBRARY[1..], b"an older one", 0o600).unwrap();
+        t.set(LIBRARY, Some(501), Some(20), None);
+        assert_eq!(Files::meta(&t, LIBRARY), Some((0o600, 501, 20)));
+        Files::write(&mut t, LIBRARY, LIBRARY_BYTES).unwrap();
+        assert_eq!(Files::meta(&t, LIBRARY), Some((0o755, 0, 0)));
+        assert!(Files::read(&t, LIBRARY).unwrap() == LIBRARY_BYTES && !t.exists(&format!("{LIBRARY}.new")));
+        Files::remove(&mut t, LIBRARY).unwrap();
+        assert!(!t.exists(LIBRARY) && !t.meta.contains_key(&LIBRARY[1..]));
     }
 
     #[test]

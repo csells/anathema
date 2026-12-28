@@ -21,7 +21,14 @@ impl App {
             Screen::Network if self.snap.media.is_some() && !self.snap.net.ready() => "Internet is optional.",
             Screen::Network => "Get online.",
             Screen::ThisPc => "Will it run here?",
-            Screen::Licence => "Apple’s terms.",
+            Screen::Licence => match self.firmware_page().map(|t| t.maker) {
+                None => "Apple’s terms.",
+                Some("Intel") => "Intel’s terms.",
+                Some("MediaTek") => "MediaTek’s terms.",
+                Some("Qualcomm") => "Qualcomm’s terms.",
+                Some("Realtek") => "Realtek’s terms.",
+                Some(_) => "One more license.",
+            },
             Screen::Disk => "Choose a drive.",
             Screen::Region => "Where are you?",
             Screen::Account => "Choose a login.",
@@ -56,12 +63,17 @@ impl App {
             }
             // a check that could not be made is no reason to stop either: the screen says "you can still go on"
             Screen::ThisPc => Foot::default().back(true).button(Btn::Primary, "Next", s.hw.done || s.hw.error.is_some(), Act::Next),
+            Screen::Licence if self.firmware_page().is_some() => Foot::default().back(true).button(Btn::Plain, "Go on without", true, Act::Firmware(false)).button(Btn::Plain, "Agree", true, Act::Firmware(true)),
             // Agree has no ring and is not the default: Return never accepts (6.3)
             Screen::Licence => {
                 let ready = matches!(s.licence, Licence::Ready { .. });
                 Foot::default().back(true).button(Btn::Plain, "Disagree", ready, Act::Disagree).button(Btn::Plain, "Agree", ready, Act::Agree)
             }
-            Screen::Disk => Foot::default().link("Look again", Act::Rescan).back(true).button(Btn::Primary, "Install…", self.chosen_disk().is_some() && self.agreed_sha256.is_some(), Act::AskErase),
+            Screen::Disk => {
+                // never the default where it would erase what "Start over" keeps: Return must not lead there
+                let kind = if self.erase_is_a_trap().is_some() { Btn::Plain } else { Btn::Primary };
+                Foot::default().link("Look again", Act::Rescan).back(true).button(kind, "Install…", self.chosen_disk().is_some() && self.may_install() && self.agreed_sha256.is_some(), Act::AskErase)
+            }
             Screen::Region => Foot::default().button(Btn::Primary, "Next", true, Act::Next),
             Screen::Account => Foot::default().back(true).button(Btn::Primary, "Install", true, Act::SubmitAccount),
             Screen::Install => match s.install.phase {
@@ -657,7 +669,15 @@ impl App {
     }
 
     // ---- license (6.3) ---------------------------------------------------------------------------------------
+    fn firmware_page(&self) -> Option<&crate::model::FirmwareTerms> {
+        self.snap.firmware.get(self.terms_page.checked_sub(1)?)
+    }
+
     fn licence(&mut self, ui: &mut Ui) {
+        if let Some(t) = self.firmware_page().cloned() {
+            w::para(ui, Type::Title, INK, format!("The Wi-Fi card in this PC needs {}’s firmware, which has a license of its own. Without it Wi-Fi won’t work. Everything else is the same.", t.maker));
+            return self.terms_box(ui, &t.text, t.maker, &format!("If you agree, the installation downloads another {} from the internet.", human_size(t.bytes)));
+        }
         match self.snap.licence.clone() {
             Licence::Idle | Licence::Loading => w::waiting(ui, "Getting Apple’s license…", "This takes a few seconds."),
             Licence::Failed(e) => {
@@ -688,43 +708,48 @@ impl App {
                     w::text_nowrap(ui, Type::Mono, MUTED, BUILD);
                 });
                 w::para(ui, Type::Title, INK, "Read Apple’s terms before continuing. Choose Agree only if you accept them.");
-                // the box takes what is left of the window, so the page itself never scrolls around it
-                let note_h = leading(Type::Small) + S12;
-                let h = (self.body_bottom - ui.cursor().min.y - note_h - S12 - S20 - S4).max(160.0);
-                let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover());
-                let rect = w::snap_rect(ui, rect);
-                ui.painter().rect(rect, 0, PAPER, Stroke::new(w::px(ui, 1.0), INK), StrokeKind::Inside);
-                let mut lui = w::area(ui, rect.shrink(w::px(ui, 1.0)), Layout::top_down(Align::Min));
-                let out = egui::ScrollArea::vertical().id_salt("licence-text").auto_shrink([false, false]).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible).show(&mut lui, |ui| {
-                    egui::Frame::NONE.inner_margin(egui::Margin::same(14)).show(ui, |ui| {
-                        ui.set_width((ui.available_width() - 8.0).min(TEXT_W));
-                        ui.spacing_mut().item_spacing.y = S8;
-                        for para in text.split('\n').map(str::trim).filter(|p| !p.is_empty()) {
-                            w::text(ui, Type::Small, INK2, para);
-                        }
-                    });
-                });
-                // the keyboard reads it too
-                let (down, up, page_down, page_up, home, end) = ui.input(|i| (i.key_pressed(egui::Key::ArrowDown), i.key_pressed(egui::Key::ArrowUp), i.key_pressed(egui::Key::PageDown) || i.key_pressed(egui::Key::Space), i.key_pressed(egui::Key::PageUp), i.key_pressed(egui::Key::Home), i.key_pressed(egui::Key::End)));
-                let mut st = out.state;
-                let max = (out.content_size.y - out.inner_rect.height()).max(0.0);
-                let page = out.inner_rect.height() - 40.0;
-                let before = st.offset.y;
-                st.offset.y += if down { 60.0 } else if up { -60.0 } else if page_down { page } else if page_up { -page } else { 0.0 };
-                if home {
-                    st.offset.y = 0.0;
-                }
-                if end {
-                    st.offset.y = max;
-                }
-                st.offset.y = st.offset.y.clamp(0.0, max);
-                if st.offset.y != before && self.dialog == Dialog::None && self.prev_focus_is_none() {
-                    st.store(ui.ctx(), out.id);
-                    ui.ctx().request_repaint();
-                }
-                w::text(ui, Type::Small, INK2, "macOS isn’t downloaded, and nothing on this PC’s drives is changed, until you choose a drive and confirm.");
+                self.terms_box(ui, &text, "apple", "macOS isn’t downloaded, and nothing on this PC’s drives is changed, until you choose a drive and confirm.");
             }
         }
+    }
+
+    /// A licence to read, by wheel or keyboard, in what is left of the window, and a line below it.
+    fn terms_box(&mut self, ui: &mut Ui, text: &str, id: &str, below: &str) {
+        // the box takes what is left of the window, so the page itself never scrolls around it
+        let note_h = leading(Type::Small) + S12;
+        let h = (self.body_bottom - ui.cursor().min.y - note_h - S12 - S20 - S4).max(160.0);
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover());
+        let rect = w::snap_rect(ui, rect);
+        ui.painter().rect(rect, 0, PAPER, Stroke::new(w::px(ui, 1.0), INK), StrokeKind::Inside);
+        let mut lui = w::area(ui, rect.shrink(w::px(ui, 1.0)), Layout::top_down(Align::Min));
+        let out = egui::ScrollArea::vertical().id_salt(("licence-text", id)).auto_shrink([false, false]).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible).show(&mut lui, |ui| {
+            egui::Frame::NONE.inner_margin(egui::Margin::same(14)).show(ui, |ui| {
+                ui.set_width((ui.available_width() - 8.0).min(TEXT_W));
+                ui.spacing_mut().item_spacing.y = S8;
+                for para in text.split('\n').map(str::trim).filter(|p| !p.is_empty()) {
+                    w::text(ui, Type::Small, INK2, para);
+                }
+            });
+        });
+        // the keyboard reads it too
+        let (down, up, page_down, page_up, home, end) = ui.input(|i| (i.key_pressed(egui::Key::ArrowDown), i.key_pressed(egui::Key::ArrowUp), i.key_pressed(egui::Key::PageDown) || i.key_pressed(egui::Key::Space), i.key_pressed(egui::Key::PageUp), i.key_pressed(egui::Key::Home), i.key_pressed(egui::Key::End)));
+        let mut st = out.state;
+        let max = (out.content_size.y - out.inner_rect.height()).max(0.0);
+        let page = out.inner_rect.height() - 40.0;
+        let before = st.offset.y;
+        st.offset.y += if down { 60.0 } else if up { -60.0 } else if page_down { page } else if page_up { -page } else { 0.0 };
+        if home {
+            st.offset.y = 0.0;
+        }
+        if end {
+            st.offset.y = max;
+        }
+        st.offset.y = st.offset.y.clamp(0.0, max);
+        if st.offset.y != before && self.dialog == Dialog::None && self.prev_focus_is_none() {
+            st.store(ui.ctx(), out.id);
+            ui.ctx().request_repaint();
+        }
+        w::text(ui, Type::Small, INK2, below);
     }
 
     fn prev_focus_is_none(&self) -> bool {
@@ -839,22 +864,36 @@ impl App {
                                 };
                                 if w::tick(ui, &mut on, &label).clicked() {
                                     new_beside = Some(i);
+                                    self.erase_ticked = None;
                                 }
                             }
                             if d.refusal.is_none() {
                                 let mut on = new_beside.is_none();
-                                if w::tick(ui, &mut on, "Erase the whole drive and use all of it. Everything on it is deleted.").clicked() {
+                                if d.stopped_beside() {
+                                    on &= self.erase_ticked == Some(d.key());
+                                }
+                                if w::tick(ui, &mut on, ERASE_WHOLE).clicked() {
                                     new_beside = None;
+                                    self.erase_ticked = Some(d.key());
                                 }
                             }
                         });
                     });
                 }
                 let mut offered_above = false;
+                let trap = selected && place_now == Place::Whole && d.stopped_beside();
+                // with no free space there is no list of places above, so the second choice stands under the button
+                let tick_here = trap && regions.is_empty();
+                let mut ticked = self.erase_ticked == Some(d.key());
+                let mut tick_clicked = false;
                 let mut start_over_button = |ui: &mut Ui| {
                     offered_above = can_start_over(d);
-                    if offered_above && w::button(ui, Btn::Plain, "Start over…", true).clicked() {
+                    let kind = if trap { Btn::Primary } else { Btn::Plain };
+                    if offered_above && w::button(ui, kind, "Start over…", true).clicked() {
                         start_over = Some(d.clone());
+                    }
+                    if tick_here && w::tick(ui, &mut ticked, ERASE_WHOLE).clicked() {
+                        tick_clicked = true;
                     }
                 };
                 if selected && place_now == Place::Whole && erasing_destroys(d) {
@@ -868,6 +907,10 @@ impl App {
                     }
                 } else if selected && d.unfinished_parts().is_some() && can_start_over(d) {
                     w::notice(ui, Tone::Note, "", "The unfinished installation stays on the drive. “Start over…” removes it first.", &mut start_over_button);
+                }
+                if tick_clicked {
+                    // ticking it again takes it back
+                    self.erase_ticked = (self.erase_ticked != Some(d.key())).then(|| d.key());
                 }
                 if !offered_above && can_start_over(d) && w::link(ui, "Start over…").clicked() {
                     start_over = Some(d.clone());
@@ -1610,6 +1653,9 @@ pub fn bus_name(d: &Disk) -> &'static str {
     }
 }
 
+/// The choice that erases, in the words it has in both places.
+const ERASE_WHOLE: &str = "Erase the whole drive and use all of it. Everything on it is deleted.";
+
 /// Why a drive that holds only an installation of ours has no "Start over…".
 pub const LOOKS_DAMAGED: &str = "This looks like a finished installation with a damaged boot partition. Nothing was changed.";
 
@@ -1689,7 +1735,7 @@ fn erase_warning(d: &Disk) -> (String, String) {
         (true, false) => String::new(),
     };
     let keep = if others.is_empty() { "the rest of the drive".to_string() } else { join_and(&others) };
-    let body = if !d.regions().is_empty() {
+    let mut body = if !d.regions().is_empty() {
         format!("To keep {keep}, use the free space instead.")
     } else if can_start_over(d) && d.stopped_beside() {
         format!("To keep {keep}, choose “Start over…” first. It removes only what Anathema added.")
@@ -1698,6 +1744,15 @@ fn erase_warning(d: &Disk) -> (String, String) {
     } else {
         String::new()
     };
+    // why there is no way to keep it: the free space is there and too small. Not after a stopped installation, whose
+    // room "Start over" gives back
+    if let Some(free) = d.short_of_room().filter(|_| !d.stopped_beside()) {
+        // never the same figure twice: 105 GiB and the 105.5 needed both round to 113 GB
+        let free = if human_size(free) == human_size(REGION_MIN) { free.min(REGION_MIN - 1_000_000_000) } else { free };
+        let keep = if others.is_empty() { "what is on it".to_string() } else { join_and(&others) };
+        let why = format!("The free space on this drive is {}, but installing next to {keep} needs {}.", human_size(free), human_size(REGION_MIN));
+        body = if body.is_empty() { why } else { format!("{why} {body}") };
+    }
     (format!("Installing now erases everything on this drive{included}."), body)
 }
 
@@ -1846,6 +1901,8 @@ pub fn describe(i: &CheckItem) -> Row {
     let plain = i.name.split(" [").next().unwrap_or(&i.name).trim();
     let bare_id = plain.len() == 9 && plain.as_bytes().get(4) == Some(&b':');
     let named = |kind: &str| if !bare_id { plain.to_string() } else if v.is_empty() { kind.to_string() } else { format!("{v} {}", kind.to_lowercase()) };
+    // the core's word for a driver of ours that no real PC has run yet (data/compat.json)
+    let new = low.contains(": new, ");
     let secure_boot_on = plain.to_lowercase().ends_with(" on");
     let (label, short, name): (&'static str, &'static str, String) = match i.item.as_str() {
         "cpu" => ("Processor", "the processor", processor_name(plain)),
@@ -1878,10 +1935,12 @@ pub fn describe(i: &CheckItem) -> Row {
         ("storage", Unknown, _) => "We don’t know yet whether macOS can use these drives.",
         ("storage", Unsupported, _) => "macOS can’t use the drives the way this PC is set up. In the PC’s setup screen (BIOS), switch the storage setting from RAID to AHCI, then start the installer again.",
         ("network", Supported, true) => "Wi-Fi works in macOS.",
+        ("network", Partial, true) if new => "New: nobody has used this Wi-Fi on a real PC yet. Keep an Ethernet cable at hand, and please tell us whether it works.",
         ("network", Partial, true) => "Wi-Fi should work in macOS. It hasn’t been tried on every PC yet.",
         ("network", Unsupported, true) => "Wi-Fi won’t work in macOS on this PC yet. Plan on an Ethernet cable.",
         ("network", Unknown, true) => "We don’t know yet whether this Wi-Fi works in macOS. Plan on an Ethernet cable.",
         ("network", Supported, false) => "Works in macOS.",
+        ("network", Partial, false) if new => "New: nobody has tried this one on a real PC yet. Please tell us whether it works.",
         ("network", Partial, false) => "Should work in macOS. It hasn’t been tried on every PC yet.",
         ("network", Unsupported, false) => "Won’t work in macOS yet. A USB Ethernet adapter may help.",
         ("network", Unknown, false) => "We don’t know yet whether this works in macOS.",
@@ -1904,6 +1963,7 @@ pub fn describe(i: &CheckItem) -> Row {
         ("cpu", Supported) => Some("Expected"),
         ("secure-boot", Supported) => Some("Good"),
         ("secure-boot", Partial | Unsupported) => Some("Turn off"),
+        ("network", Partial) if new => Some("New"),
         _ => None,
     };
     let technical = if matches!(i.item.as_str(), "ram" | "firmware" | "secure-boot") { String::new() } else { format!("{}\n{}: {}", i.name, i.item, if i.detail.is_empty() { "-" } else { &i.detail }) };
@@ -1940,6 +2000,21 @@ mod tests {
             d.serial = serial.into();
             assert!(which_drive(&d).ends_with(&format!("serial ending {shown}")), "{serial}");
         }
+    }
+
+    /// The words come from the core's own table: a card it calls new is called new here
+    #[test]
+    fn a_card_with_a_new_driver_says_new() {
+        let table: serde_json::Value = serde_json::from_str(include_str!("../../../../../crates/anathema-core/data/compat.json")).unwrap();
+        let mut seen = 0;
+        for rule in table["network"].as_array().unwrap() {
+            let detail = rule["detail"].as_str().unwrap();
+            let row = describe(&CheckItem { item: "network".into(), name: "11ab:4380".into(), status: if rule["status"] == "partial" { Support::Partial } else { Support::Unsupported }, detail: detail.into() });
+            let new = detail.contains(": new, ");
+            assert_eq!(row.chip == Some("New") && row.detail.starts_with("New: "), new, "{detail}");
+            seen += new as u32;
+        }
+        assert!(seen >= 4, "only {seen} rows of the table say new");
     }
 
     #[test]

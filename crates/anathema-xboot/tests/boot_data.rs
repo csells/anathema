@@ -1,7 +1,7 @@
 use anathema_xboot::boot_data::{
     align_up, build_fake_system_table, crc32, efi_memory_map_len, finalize_boot_args_mmap, init_boot_args, pages,
     prepare_efi_memory_map, ring_text, set_boot_args_video, tsc_ratio_from_delta, tsc_100ms_by_pm_timer, bus_for_lapic, write_amfi_standin,
-    write_identity_tables_and_gdt, write_runtime_stub, kc_takes_over_amfi, amfi_pairing, AMFI_TAKE_OVER_TEXT,
+    write_identity_tables_and_gdt, write_runtime_stub, kc_takes_over_amfi, amfi_pairing, sandbox_pairing, AMFI_TAKE_OVER_TEXT, SANDBOX_POLICY_TEXT, QUARANTINE_POLICY_TEXT,
 };
 use anathema_xboot::macho::{rd32, rd64, KBASE};
 
@@ -374,6 +374,56 @@ mod amfi_trace {
     }
 }
 
+/// Exactly one of the two brings the "Sandbox" policy: AnathemaSandbox in the kext collection, or the stand-in of an older
+/// xcp3.bin. With neither the kernel is not started, and the screen says what to copy.
+#[test]
+fn the_collection_and_xcp3_go_together() {
+    let new3 = include_bytes!("../../anathema-setup/assets/xcp3.bin");
+    let mut old3 = new3.to_vec();
+    old3.extend_from_slice(&anathema_xboot::patches::LOADKEXTS_PLACEHOLDER.to_le_bytes());
+    let old = vec![0u8; 4096];
+    let half = [&old[..], SANDBOX_POLICY_TEXT, b" %s (%d)", b"\0Anathema Quarantine policy\0"].concat();
+    let new = [&half[..], QUARANTINE_POLICY_TEXT].concat();
+    assert!(sandbox_pairing(&new, true, new3).unwrap().starts_with("AnathemaSandbox"));
+    assert!(sandbox_pairing(&old, true, &old3).unwrap().contains("stand-in"));
+    assert!(sandbox_pairing(&new, true, &old3).unwrap().contains("xcp3.bin is older"));
+    assert!(sandbox_pairing(&[], false, new3).is_ok());
+    // without Apple's Quarantine nobody answers whose request it is: no start, whichever xcp3.bin is there
+    for cp3 in [&new3[..], &old3[..]] {
+        let why = sandbox_pairing(&half, true, cp3).unwrap_err();
+        assert!(why.contains("Quarantine.kext") && why.lines().last().unwrap().contains("previous xkc.bin back"), "{why}");
+    }
+    let why = sandbox_pairing(&old, true, new3).unwrap_err();
+    assert!(why.contains("xkc.bin") && why.lines().count() == 2 && why.lines().last().unwrap().contains("previous xcp3.bin back"), "{why}");
+}
+
+/// Runs the script's own lines that look for Quarantine, AppleMatch and the disk image drivers, on made-up collections: a
+/// kext that only stands among another one's libraries is not there.
+#[cfg(unix)]
+fn kext_checks_of_a_stick_script(name: &str, script: &str) {
+    let from = script.find("grep -aqF 'Quarantine policy'").unwrap_or_else(|| panic!("{name}: no check for Quarantine"));
+    let lines = &script[from..from + script[from..].find("\ndone\n").unwrap() + 6];
+    let d = std::env::temp_dir().join(format!("anx-stick-{}-{name}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    let passes = |kexts: &[&str]| {
+        let mut kc = String::from("<key>OSBundleLibraries</key><dict>");
+        for k in ["com.apple.kext.AppleMatch", "com.apple.driver.AppleDiskImages2", "com.apple.driver.DiskImages"] {
+            kc += &format!("<key>{k}</key><string>1.0.0d1</string>");
+        }
+        for k in kexts {
+            kc += &if *k == "Quarantine" { "\0Quarantine policy\0".to_string() } else { format!("<key>CFBundleIdentifier</key><string>{k}</string>") };
+        }
+        std::fs::write(d.join("xkc.bin"), kc).unwrap();
+        std::process::Command::new("bash").arg("-c").arg(format!("die() {{ exit 1; }}\n{lines}")).env("S", &d).status().unwrap().success()
+    };
+    let all = ["Quarantine", "com.apple.kext.AppleMatch", "com.apple.driver.AppleDiskImages2", "com.apple.driver.DiskImages"];
+    assert!(passes(&all), "{name}");
+    for k in all {
+        assert!(!passes(&all.into_iter().filter(|x| *x != k).collect::<Vec<_>>()), "{name}: passes without {k}");
+    }
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
 /// The stick scripts make no stick this loader refuses: both build AnathemaAMFI into the collection (or stop), and both
 /// check the finished collection for the same takeover text the loader looks for.
 #[test]
@@ -390,6 +440,29 @@ fn stick_scripts_check_the_amfi_takeover() {
         assert!(script.contains("M27_AMFI_POLICY=0: without AnathemaAMFI"), "{name}: M27_AMFI_POLICY=0 not refused");
         assert!(script.contains("net.summyt.anathema.amfi"), "{name}: AnathemaAMFI is no root of the collection");
     }
+    // both also build the sandbox policy and link Apple's Quarantine against it, before the collection is made, and check
+    // the finished one for it: xcp3.bin and AnathemaAMFI have no stand-ins for either any more
+    let text = std::str::from_utf8(SANDBOX_POLICY_TEXT).unwrap();
+    let guard = format!("grep -aqF '{text}' \"$S/xkc.bin\" ||");
+    for (name, script) in [
+        ("70-stick.sh", include_str!("../../../tools/m27/r273/pipeline/70-stick.sh")),
+        ("70-stick-portable.sh", include_str!("../../../tools/m27/r273/pipeline/70-stick-portable.sh")),
+    ] {
+        let kcbuild = script.find("python3 \"$REPO/tools/kcbuild.py\"").unwrap_or_else(|| panic!("{name}: no kcbuild call"));
+        let link = &script[kcbuild..kcbuild + script[kcbuild..].find("die \"kcbuild failed").unwrap()];
+        assert!(link.contains(" $SBX_ROOTS "), "{name}: the two are no roots of the collection");
+        assert!(script[..kcbuild].contains("SBX_ROOTS=\"com.apple.security.sandbox com.apple.security.quarantine\""), "{name}");
+        assert!(script[..kcbuild].contains("AnathemaSandbox.kext\" \"$S/ext_ana/") || script[..kcbuild].contains("kext_build AnathemaSandbox"), "{name}: AnathemaSandbox is not built");
+        assert!(script[..kcbuild].contains("cp -R \"$M27T/kext/shared\" \"$S/shared\""), "{name}: AnathemaSandbox includes ../shared/plist.h");
+        #[cfg(unix)]
+        kext_checks_of_a_stick_script(name, script);
+        let at = script.find(&guard).unwrap_or_else(|| panic!("{name}: no sandbox check on xkc.bin"));
+        assert!(at > kcbuild && script[at..].contains("# ---- 5. UEFI loader"), "{name}");
+    }
+    // read when the test runs: without the submodule the other tests of this file still build
+    let sandbox = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/m27/kext/AnathemaSandbox/sandbox.c");
+    let sandbox = std::fs::read_to_string(sandbox).expect("The drivers are missing (tools/m27/kext is empty). Run: git submodule update --init");
+    assert!(sandbox.contains(&text.replace('"', "\\\"")));
     let portable = include_str!("../../../tools/m27/r273/pipeline/70-stick-portable.sh");
     assert!(!portable.contains("no AnathemaAMFI ($KEXT_HOW)"), "70-stick-portable.sh goes on without a kext compiler");
 }

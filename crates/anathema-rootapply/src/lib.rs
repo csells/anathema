@@ -2,6 +2,7 @@
 //! macOS root tree as an unprivileged user and records the ownership a root run would have produced in a manifest.
 
 mod pl;
+pub mod iconqueue;
 pub mod region;
 pub mod tree;
 
@@ -22,6 +23,8 @@ const HYBRIDSEARCH: &[u8] = include_bytes!("../data/GenerativeLearningPlatform.p
 const BOOTFIX_SH: &str = include_str!("../../../tools/m27/r273/pipeline/guest/anathema-bootfix.sh");
 const DATAVOL_SH: &str = include_str!("../../../tools/m27/r273/pipeline/guest/anathema-datavol.sh");
 const BOOTFIX_PLIST: &str = include_str!("../../../tools/m27/r273/pipeline/guest/com.anathema.bootfix.plist");
+// OpenCL's CPU engine for Mac Catalyst programs (tools/m27/r273/clcat has the source and the build).
+const CLCAT: &[u8] = include_bytes!("../../../tools/m27/r273/pipeline/guest/libxldcpuengine.dylib");
 // Holds bluetoothd's service name while bluetoothd is off (tools/m27/r273/btstub has the source and the build).
 const BTSTUB: &[u8] = include_bytes!("../../../tools/m27/r273/pipeline/guest/anathema-btstub");
 const BTSTUB_PLIST: &str = include_str!("../../../tools/m27/r273/pipeline/guest/com.anathema.btstub.plist");
@@ -56,6 +59,28 @@ const UPDATER_PLIST: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 </dict>
 </plist>
 "#;
+/// The driver manager (crates/anathema-driver): launchd starts it for whoever connects to its socket, and once at every
+/// start to see what became of a driver on trial. Everybody may connect; it asks for an administrator itself.
+const DRIVER_PLIST: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>net.summyt.anathema.driver</string>
+  <key>ProgramArguments</key>
+  <array><string>/Library/Anathema/anathema-driver</string><string>serve</string></array>
+  <key>RunAtLoad</key><true/>
+  <key>Sockets</key>
+  <dict>
+    <key>Listener</key>
+    <dict>
+      <key>SockPathName</key><string>/var/run/net.summyt.anathema.driver.sock</string>
+      <key>SockPathMode</key><integer>438</integer>
+    </dict>
+  </dict>
+  <key>StandardErrorPath</key><string>/Library/Logs/Anathema/driver.err</string>
+</dict>
+</plist>
+"#;
 /// The version of the whole system, written into every new installation. This is its only place: the pipeline
 /// (45-companion.sh), the companion app (generate-xcodeproj.py) and the release scripts read it here. A release is an
 /// installer with this very version (installer-release.yml, pack-from-bundle.sh). An older number would offer a fresh
@@ -63,7 +88,9 @@ const UPDATER_PLIST: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 pub const SYSTEM_VERSION: &str = "0.1.3";
 /// The first version whose kext collection has the list of system programs (#269). It stays when SYSTEM_VERSION goes on.
 /// Loaders from then on refuse a collection without the list, so updates with boot files are not for older
-/// installations: tools/release/system-update.sh takes its floor for --min-from from here.
+/// installations: tools/release/system-update.sh takes its floor for --min-from from here. It is also the first version
+/// whose volume is made for AnathemaSandbox and Apple's Quarantine.kext (libsecinit unpatched, siriactionsd on); an older
+/// volume was made for the stand-ins in xcp3.bin, which newer boot files no longer bring.
 pub const FIRST_WITH_LIST: &str = "0.1.3";
 const LOADER_MANIFEST: &str = include_str!("../../anathema-xboot/Cargo.toml");
 
@@ -424,6 +451,13 @@ impl Applier {
             say(&format!("installed {r} ({size} B)"));
         }
 
+        // With opencl273 in the caches Core Image had no renderer left in them without Metal, and Maps ended.
+        say("== OpenCL's CPU engine for Mac Catalyst programs");
+        let engine = "/System/iOSSupport/System/Library/Frameworks/OpenCL.framework/Libraries/libxldcpuengine.dylib";
+        self.t.mkdir_p("/System/iOSSupport/System/Library/Frameworks/OpenCL.framework/Libraries")?;
+        self.t.write_bytes(engine, CLCAT, 0o755, 0, Some(0))?;
+        say(&format!("installed {}", rel(engine)));
+
         say("== inst.sh: no Bluetooth controller in QEMU (bluetoothd hangs the session)");
         self.off(&format!("{ld}/com.apple.bluetoothd.plist"))?;
         // With nobody behind its name, ContextStoreAgent and sharingd look it up thousands of times a second, for good.
@@ -690,7 +724,7 @@ impl Applier {
             say("removed .AppleSetupDone");
         }
 
-        say("== fix65: WindowServer QuartzCore switch");
+        say("== fix65: WindowServer QuartzCore switches");
         let ws = format!("{ld}/com.apple.WindowServer.plist");
         if self.t.is_file(&ws) {
             self.edit(&ws, |d| {
@@ -698,6 +732,9 @@ impl Applier {
                 let mut env = Dictionary::new();
                 // the software renderer crashes in prepare_layers_roi without it (#314)
                 env.insert("CA_DISABLE_OCCLUSION_CULLING".to_string(), Value::String("1".to_string()));
+                // screen sharing ended the session without a graphics driver. In every image: whether a card draws is decided at
+                // each start, and with Metal dragging windows is faster with it
+                env.insert("CA_DISABLE_WINDOW_FLATTENING".to_string(), Value::String("1".to_string()));
                 d.insert("EnvironmentVariables".to_string(), Value::Dictionary(env));
                 true
             })?;
@@ -819,6 +856,10 @@ impl Applier {
             self.inst(&pay.join("aot").join(file.trim()), &format!("/{}", r.trim().trim_start_matches('/')), 0o755, 0, 0)?;
         }
 
+        say("== icons for new containers after everybody else's");
+        let done = iconqueue::install(&mut self.t)?;
+        say(&done);
+
         say("== fix273c: init_featureflags: run the 27.3 build, exit 0");
         // after the aot step, which installs the 27.3 build at this path; `mv -f` replaces an existing .real
         let f = "/usr/libexec/init_featureflags";
@@ -920,9 +961,8 @@ impl Applier {
         say(&format!("KeyboardSetupAssistant: {}", self.t.list(&cs).into_iter().filter(|x| x.starts_with("KeyboardSetupAssistant.app")).collect::<Vec<_>>().join(" ")));
 
         // off for every account, not only uid 501: see guest/apply.sh
-        say("== fix273sa, fix273dd: user services that can't work here, off for every account");
+        say("== fix273dd: user services that can't work here, off for every account");
         for j in [
-            "com.apple.siriactionsd",
             "com.apple.identityservicesd",
             "com.apple.imagent",
             "com.apple.findmy.findmylocateagent",
@@ -1021,6 +1061,23 @@ impl Applier {
                 self.t.place(&format!("{dir}/{r}"), if exec { 0o755 } else { 0o644 }, 0, Some(0), Content::Copy(b.join(&r)))?;
             }
             self.t.chown_r(dir, 0, 0);
+        }
+
+        // firmware the person fetched under its maker's licence (anathema-core firmware): the drivers read it from there
+        for n in 0.. {
+            let fw = pay.join("firmware").join(n.to_string());
+            if !fw.join("dir").is_file() {
+                break;
+            }
+            let dir = std::fs::read_to_string(fw.join("dir"))?;
+            let mut files = Vec::new();
+            files_under(&fw.join("files"), "", &mut files)?;
+            say(&format!("== firmware: {} files to {dir}", files.len()));
+            self.t.mkdir_p(&dir)?;
+            for r in files {
+                self.t.place(&format!("{dir}/{r}"), 0o644, 0, Some(0), Content::Copy(fw.join("files").join(&r)))?;
+            }
+            self.t.chown_r(&dir, 0, 0);
         }
 
         say("apply done");
@@ -1138,6 +1195,31 @@ impl Applier {
         if self.t.key_exists(&key) {
             let bytes = self.t.read(&helper)?;
             self.t.write_bytes("/Library/Anathema/anathema-update-helper", &bytes, 0o755, 0, Some(0))?;
+        }
+        let driver = format!("{dir}/Contents/MacOS/anathema-driver");
+        let key = self.t.resolve(&driver, false);
+        if self.t.key_exists(&key) {
+            let bytes = self.t.read(&driver)?;
+            self.t.write_bytes("/Library/Anathema/anathema-driver", &bytes, 0o755, 0, Some(0))?;
+            self.t.write_bytes("/Library/LaunchDaemons/net.summyt.anathema.driver.plist", DRIVER_PLIST.replace("\r\n", "\n").as_bytes(), 0o644, 0, Some(0))?;
+            for d in ["/usr/local", "/usr/local/bin"] {
+                self.t.mkdir_p(d)?;
+                self.t.chown(d, 0, 0);
+                self.t.chmod(d, 0o755);
+            }
+            self.t.symlink("/usr/local/bin/anathema-driver", "/Library/Anathema/anathema-driver")?;
+        }
+        // what the kernel collection was linked from: with it the driver manager can link it again with one more driver
+        let parts = self.pay.join("drivers");
+        if parts.is_dir() {
+            for d in ["/Library/Anathema/Drivers", "/Library/Anathema/Drivers/parts"] {
+                self.t.mkdir_p(d)?;
+                self.t.chown(d, 0, 0);
+                self.t.chmod(d, 0o755);
+            }
+            for f in ["parts.tgz", "parts.json"] {
+                self.t.place(&format!("/Library/Anathema/Drivers/parts/{f}"), 0o644, 0, Some(0), Content::Copy(parts.join(f)))?;
+            }
         }
         self.t.write_bytes("/Library/Anathema/install.json", info.as_bytes(), 0o644, 0, Some(0))?;
         self.t.write_bytes("/Library/LaunchDaemons/net.summyt.anathema.updater.plist", UPDATER_PLIST.replace("\r\n", "\n").as_bytes(), 0o644, 0, Some(0))?;

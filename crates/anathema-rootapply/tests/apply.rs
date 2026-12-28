@@ -57,8 +57,7 @@ fn names(v: &Value, key: &str) -> Vec<String> {
 }
 
 /// user services moved aside for every account, as in guest/apply.sh
-const USER_SERVICES_OFF: [&str; 9] = [
-    "com.apple.siriactionsd",
+const USER_SERVICES_OFF: [&str; 8] = [
     "com.apple.identityservicesd",
     "com.apple.imagent",
     "com.apple.findmy.findmylocateagent",
@@ -208,6 +207,10 @@ fn applies_like_apply_sh() {
     // renames, removals
     assert!(tree.join(format!("{ld}/com.apple.bluetoothd.plist.off")).exists());
     assert!(!tree.join(format!("{ld}/com.apple.bluetoothd.plist")).exists());
+    // Mac Catalyst programs find OpenCL's CPU engine: a library for them alone (platform 6), under the name opencl273 gave it
+    let engine = fs::read(tree.join("System/iOSSupport/System/Library/Frameworks/OpenCL.framework/Libraries/libxldcpuengine.dylib")).unwrap();
+    assert_eq!(engine[..8], [0xcf, 0xfa, 0xed, 0xfe, 7, 0, 0, 1]);
+    assert!(engine.windows(12).any(|w| w == [0x32, 0, 0, 0, 0x20, 0, 0, 0, 6, 0, 0, 0]), "LC_BUILD_VERSION, Mac Catalyst");
     // the stub holds bluetoothd's name: an x86_64 program, the name launchd gives it is the one it listens on, not root
     let stub = fs::read(tree.join("usr/local/sbin/anathema-btstub")).unwrap();
     assert_eq!(stub[..8], [0xcf, 0xfa, 0xed, 0xfe, 7, 0, 0, 1]);
@@ -262,7 +265,8 @@ fn applies_like_apply_sh() {
     // left on, it stops the menu bar clock
     assert!(tree.join("System/Library/LaunchAgents/com.apple.cmfsyncagent.plist.off").exists());
     assert!(!tree.join("System/Library/LaunchAgents/com.apple.cmfsyncagent.plist").exists());
-    // off for every account (siriactionsd stops an account's Control Center at its first login), nothing kept per user
+    // off for every account, nothing kept per user; siriactionsd stays on (AnathemaSandbox enforces its profile)
+    assert!(!tree.join("System/Library/LaunchAgents/com.apple.siriactionsd.plist.off").exists());
     for j in USER_SERVICES_OFF {
         assert!(tree.join(format!("System/Library/LaunchAgents/{j}.plist.off")).exists(), "{j}");
         assert!(!tree.join(format!("System/Library/LaunchAgents/{j}.plist")).exists(), "{j}");
@@ -281,11 +285,11 @@ fn applies_like_apply_sh() {
     assert!(b);
     assert_eq!(keys(&v), ["Label", "Z"]);
 
-    // WindowServer stays XML with its one variable
+    // WindowServer stays XML with its two variables
     let (v, b) = load(&tree.join(format!("{ld}/com.apple.WindowServer.plist")));
     assert!(!b);
     let env = v.as_dictionary().unwrap().get("EnvironmentVariables").unwrap().as_dictionary().unwrap();
-    assert_eq!(env.keys().cloned().collect::<Vec<_>>(), ["CA_DISABLE_OCCLUSION_CULLING"]);
+    assert_eq!(env.keys().cloned().collect::<Vec<_>>(), ["CA_DISABLE_OCCLUSION_CULLING", "CA_DISABLE_WINDOW_FLATTENING"]);
     assert_eq!(keys(&v), ["Label", "EnvironmentVariables"]);
 
     // user record
@@ -409,6 +413,10 @@ fn applies_like_apply_sh() {
     assert!(!m.contains_key("/System/Library/CoreServices/UAUPlugins/ScreenTimeUAU.bundle"));
     assert!(m.contains_key("/System/Library/LaunchDaemons/com.apple.bluetoothd.plist.off"));
     assert_eq!(m["/usr/local/sbin/anathema-btstub"], (0, 0, 0o755));
+    let clcat = "/System/iOSSupport/System/Library/Frameworks/OpenCL.framework";
+    for p in [clcat.to_string(), format!("{clcat}/Libraries"), format!("{clcat}/Libraries/libxldcpuengine.dylib")] {
+        assert_eq!(m[p.as_str()], (0, 0, 0o755), "{p}");
+    }
     assert_eq!(m["/System/Library/LaunchDaemons/com.anathema.btstub.plist"], (0, 0, 0o644));
     assert_eq!(m["/usr/local/sbin/anathema-sustub"], (0, 0, 0o755));
     assert_eq!(m["/System/Library/LaunchDaemons/com.anathema.sustub.plist"], (0, 0, 0o644));
@@ -491,8 +499,11 @@ fn metal_layer_in_every_build_fix39_only_without_gpu() {
         fs::set_permissions(pkg.join("Library"), fs::Permissions::from_mode(0o700)).unwrap();
     }
     fs::create_dir_all(pay.join("gpu")).unwrap();
-    // build-vulkan.sh's own tar line (GNU tar), uncompressed as payload::metal_layer leaves it
-    let st = std::process::Command::new("tar").args(["-C", pkg.to_str().unwrap(), "--owner=0", "--group=0", "--numeric-owner", "-cf"]).arg(pay.join("gpu/vulkan.tar")).arg(".").status().unwrap();
+    // build-vulkan.sh's own tar line (GNU tar), uncompressed as payload::metal_layer leaves it; a Mac's own tar would
+    // write extended headers, which no real layer has
+    let bsd = String::from_utf8_lossy(&std::process::Command::new("tar").arg("--version").output().unwrap().stdout).contains("bsdtar");
+    let format: &[&str] = if bsd { &["--format=ustar"] } else { &[] };
+    let st = std::process::Command::new("tar").env("COPYFILE_DISABLE", "1").args(format).args(["-C", pkg.to_str().unwrap(), "--owner=0", "--group=0", "--numeric-owner", "-cf"]).arg(pay.join("gpu/vulkan.tar")).arg(".").status().unwrap();
     assert!(st.success());
     put(&pay, "gpu/AnathemaMetal.bundle/Contents/Info.plist", b"info");
     put(&pay, "gpu/AnathemaMetal.bundle/Contents/MacOS/AnathemaMetal", b"gate");
@@ -502,6 +513,10 @@ fn metal_layer_in_every_build_fix39_only_without_gpu() {
     put(&pay, "creds/shd.b64", b"AQID\nBA==\n");
     put(&pay, "Index.plist", b"idx");
 
+    put(&pay, "firmware/0/dir", b"/private/var/db/anathema/firmware");
+    put(&pay, "firmware/0/files/iwlwifi-cc-a0-77.ucode", b"intel");
+    put(&pay, "firmware/1/dir", b"/private/var/db/other");
+    put(&pay, "firmware/1/files/second.bin", b"second");
     let cd = "Library/Preferences/com.apple.CoreDisplay.plist";
     for gpu in [false, true] {
         if gpu {
@@ -509,6 +524,8 @@ fn metal_layer_in_every_build_fix39_only_without_gpu() {
         }
         let tree = work.join(format!("tree-{gpu}"));
         fs::create_dir_all(tree.join("Library")).unwrap();
+        let ws = "System/Library/LaunchDaemons/com.apple.WindowServer.plist";
+        put(&tree, ws, &xml(&dict(vec![("Label", Value::String("ws".into()))])));
         let base = work.join("base.jsonl");
         fs::write(&base, "{\"path\":\"/Library\",\"uid\":0,\"gid\":80,\"mode\":493,\"flags\":0,\"extra\":1}\n").unwrap();
         let mf = work.join(format!("out-{gpu}.jsonl"));
@@ -527,10 +544,20 @@ fn metal_layer_in_every_build_fix39_only_without_gpu() {
         assert_eq!((e("/Library/Anathema/Vulkan/lib/libvulkan.1.dylib")["uid"].as_u64(), e("/Library/Anathema/Vulkan/lib/libvulkan.1.dylib")["mode"].as_u64().map(|m| m & 0o7777)), (Some(0), Some(0o755)));
         assert_eq!(e("/usr/local/share/vulkan/icd.d/anathema_venus_icd.x86_64.json")["uid"].as_u64(), Some(0));
         assert_eq!(e("/System/Library/Extensions/AnathemaMetal.bundle/Contents/MacOS/AnathemaMetal")["mode"].as_u64().map(|m| m & 0o7777), Some(0o755));
+        assert_eq!(fs::read(tree.join("private/var/db/other/second.bin")).unwrap(), b"second");
+        let fw = "/private/var/db/anathema/firmware";
+        assert_eq!(fs::read(tree.join("private/var/db/anathema/firmware/iwlwifi-cc-a0-77.ucode")).unwrap(), b"intel");
+        for (p, mode) in [(fw.to_string(), 0o755), (format!("{fw}/iwlwifi-cc-a0-77.ucode"), 0o644)] {
+            assert_eq!((e(&p)["uid"].as_u64(), e(&p)["mode"].as_u64().map(|m| m & 0o7777)), (Some(0), Some(mode)), "only root writes there: {p}");
+        }
         // the package's own /Library entry (0700 here) does not change the system's folder
         if let Some(l) = m.get("/Library") {
             assert_eq!((l["gid"].as_u64(), l["mode"].as_u64().map(|m| m & 0o7777)), (Some(80), Some(0o755)), "/Library changed: {l}");
         }
+        // window flattening is off in every image: a --gpu one can start without its card
+        let (v, _) = load(&tree.join(ws));
+        let env = v.as_dictionary().unwrap().get("EnvironmentVariables").unwrap().as_dictionary().unwrap();
+        assert!(env.contains_key("CA_DISABLE_WINDOW_FLATTENING"), "gpu {gpu}");
         if gpu {
             assert!(!tree.join(cd).exists(), "--gpu: fix39 written");
         } else {

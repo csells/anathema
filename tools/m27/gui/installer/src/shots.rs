@@ -143,7 +143,7 @@ pub fn run(dir: &str, sz: &str, only: Option<&str>) -> Result<usize, String> {
         st.wait("the disks", |s| s.disks_loaded)?;
         let disk = st.app.backend.state(|s| s.disks[0].clone());
         let sha = st.app.agreed_sha256.clone().unwrap();
-        st.app.backend.send(Cmd::InstallStart { disk, licence_sha256: sha, macos: None, place: Place::Whole });
+        st.app.backend.send(Cmd::InstallStart { disk, licence_sha256: sha, firmware: vec![], macos: None, place: Place::Whole });
         st.app.full_name = "Ada Lovelace".into();
         st.app.user = "ada".into();
         if account {
@@ -271,6 +271,15 @@ pub fn run(dir: &str, sz: &str, only: Option<&str>) -> Result<usize, String> {
         st.app.go(Screen::Licence);
         Ok(())
     })?;
+    for (name, page) in [("16b-firmware-wifi", 1), ("16c-firmware-second", 2)] {
+        shot(name, "firmware", &|st| {
+            online(st)?;
+            st.wait("the licence", |s| matches!(s.licence, Licence::Ready { .. }))?;
+            st.app.go(Screen::Licence);
+            st.app.terms_page = page;
+            Ok(())
+        })?;
+    }
     shot("17-licence-disagree", "", &|st| {
         online(st)?;
         st.wait("the licence", |s| matches!(s.licence, Licence::Ready { .. }))?;
@@ -439,6 +448,9 @@ pub fn run(dir: &str, sz: &str, only: Option<&str>) -> Result<usize, String> {
         st.app.dialog = Dialog::Beside(Box::new(d), r);
         Ok(())
     })?;
+    shot("20l-disk-free-too-small", "tight", &|st| pick(st, "nvme0n1").map(|_| ()))?;
+    shot("20m-disk-stopped-beside", "cut=full", &|st| pick(st, "sdb").map(|_| ()))?;
+    shot("20n-disk-stopped-beside-free", "cut=room", &|st| pick(st, "sdb").map(|_| ()))?;
     shot("20e-disk-unfinished", "unfinished", &|st| pick(st, "sdb").map(|_| ()))?;
     shot("20f-start-over-confirm", "unfinished", &|st| {
         let d = pick(st, "sdb")?;
@@ -503,7 +515,7 @@ pub fn run(dir: &str, sz: &str, only: Option<&str>) -> Result<usize, String> {
         let d = pick(st, "nvme0n1")?;
         let sha = st.app.agreed_sha256.clone().unwrap();
         let r = d.regions().remove(0);
-        st.app.backend.send(Cmd::InstallStart { disk: d, licence_sha256: sha, macos: None, place: Place::Beside(r) });
+        st.app.backend.send(Cmd::InstallStart { disk: d, licence_sha256: sha, firmware: vec![], macos: None, place: Place::Beside(r) });
         st.app.full_name = "Ada Lovelace".into();
         st.app.user = "ada".into();
         st.app.backend.send(Cmd::InstallAccount(Account { full_name: "Ada Lovelace".into(), user: "ada".into(), password: "analytical".into(), keyboard: "gb".into(), region: crate::region::guess("gb", None) }));

@@ -70,7 +70,8 @@ export CC_x86_64_unknown_linux_musl=$gcc AR_x86_64_unknown_linux_musl=$out/host/
 t=x86_64-unknown-linux-musl
 (cd "$repo/tools/m27/gui" && CARGO_TARGET_DIR=$work/target-gui nice -n 15 cargo build -j"$jobs" --release --target $t)
 (cd "$repo" && CARGO_TARGET_DIR=$work/target-core nice -n 15 cargo build -j"$jobs" --release --target $t -p anathema-core)
-(cd "$repo/tools/m27/aot" && CARGO_TARGET_DIR=$work/target-aot nice -n 15 cargo build -j"$jobs" --release --features cranelift --target $t)
+# (M27AOT_SOURCE_DIR: no folder of this machine in the translator that goes into the image)
+(cd "$repo/tools/m27/aot" && M27AOT_SOURCE_DIR=/anathema/tools/m27/aot CARGO_TARGET_DIR=$work/target-aot nice -n 15 cargo build -j"$jobs" --release --features cranelift --target $t)
 # the same translator for this host, to build its runtime objects with (they are Mach-O objects for macOS, made by
 # the host's clang; the compiler itself does not go into the image)
 (cd "$repo/tools/m27/aot" && CARGO_TARGET_DIR=$work/target-aot nice -n 15 cargo build -j"$jobs" --release --features cranelift)
@@ -82,7 +83,7 @@ tar -xzf "$bundle" -C "$stage/bundle" --strip-components=1
 assets=$stage/ours/opt/anathema/assets
 mkdir -p "$assets"
 for f in BOOTX64.EFI Anathema.app; do cp -a "$stage/bundle/assets/$f" "$assets/"; done
-cp -a "$stage/bundle"/assets/Anathema*.kext "$assets/"
+cp -a "$stage/bundle"/assets/*.kext "$assets/"
 # the Metal layer (crates/anathema-core payload.rs: GPU_VULKAN, GPU_METAL)
 [ -n "$metal" ] || metal=$stage/bundle/assets
 if [ -f "$metal/anathema-vulkan-macos-x86_64.tar.gz" ] && [ -f "$metal/AnathemaMetal.bundle/Contents/Info.plist" ]; then

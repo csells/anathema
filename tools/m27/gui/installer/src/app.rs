@@ -78,7 +78,11 @@ pub enum Act {
     Next,
     Agree,
     Disagree,
+    /// a maker's firmware licence: agreed to, or on without it
+    Firmware(bool),
     AskErase,
+    /// the "Start over" question for the chosen drive
+    StartOver,
     SubmitAccount,
     AskStop,
     Retry,
@@ -142,6 +146,7 @@ pub struct Snap {
     pub net: NetState,
     pub hw: HwCheck,
     pub licence: Licence,
+    pub firmware: Vec<FirmwareTerms>,
     pub disks: Vec<Disk>,
     pub disks_loaded: bool,
     pub install: Install,
@@ -191,6 +196,8 @@ pub struct App {
     pub(crate) body_bottom: f32,
     /// the drive whose warning that installing erases it has been brought into view
     pub(crate) warned_for: Option<DriveKey>,
+    /// "Erase the whole drive" was ticked on a drive where that would erase another system beside a stopped installation
+    pub(crate) erase_ticked: Option<DriveKey>,
     /// how much of the page was out of sight last frame, above and below, and how tall the part in sight is
     scroll_room: (f32, f32, f32),
     /// what the keys asked the page to scroll by, not yet done
@@ -222,6 +229,10 @@ pub struct App {
     pub(crate) open_details: std::collections::HashSet<String>,
     // license
     pub agreed_sha256: Option<String>,
+    /// which page of the terms is shown: 0 is Apple's, then one for each maker of firmware
+    pub terms_page: usize,
+    /// the firmware licences agreed to
+    pub agreed_firmware: Vec<String>,
     /// the warning on "Check this PC" was read and the person chose "Try anyway"
     pub tried_anyway: bool,
     // drive
@@ -277,6 +288,7 @@ impl App {
             turned: f64::NEG_INFINITY,
             body_bottom: 0.0,
             warned_for: None,
+            erase_ticked: None,
             scroll_room: (0.0, 0.0, 0.0),
             scroll_by: 0.0,
             last_widgets: vec![],
@@ -298,6 +310,8 @@ impl App {
             hidden_ssid: String::new(),
             open_details: Default::default(),
             agreed_sha256: None,
+            terms_page: 0,
+            agreed_firmware: vec![],
             tried_anyway: false,
             disk_choice: None,
             beside: None,
@@ -356,7 +370,11 @@ impl App {
                 }
             }
             Screen::Network => self.go(self.after_network(Screen::ThisPc)),
-            Screen::ThisPc => self.go(Screen::Licence),
+            Screen::ThisPc => {
+                self.terms_page = 0;
+                self.go(Screen::Licence)
+            }
+            Screen::Licence if self.terms_page < self.snap.firmware.len() => self.terms_page += 1,
             Screen::Licence => self.go(Screen::Disk),
             Screen::Disk => self.go(Screen::Region),
             Screen::Region => self.go(Screen::Account),
@@ -370,6 +388,10 @@ impl App {
         let to = match self.screen {
             Screen::Network if self.net_view != NetView::Main => {
                 self.net_view = NetView::Main;
+                return;
+            }
+            Screen::Licence if self.terms_page > 0 => {
+                self.terms_page -= 1;
                 return;
             }
             Screen::Network => self.after_network(Screen::Welcome),
@@ -394,10 +416,20 @@ impl App {
                     self.next();
                 }
             }
+            Act::Firmware(yes) => {
+                if let Some(t) = self.terms_page.checked_sub(1).and_then(|n| self.snap.firmware.get(n)).cloned() {
+                    self.agreed_firmware.retain(|s| *s != t.sha256);
+                    if yes {
+                        self.agreed_firmware.push(t.sha256.clone());
+                    }
+                    self.backend.log("info", format!("{}'s firmware licence was {} on the screen (sha256 {})", t.maker, if yes { "agreed to" } else { "declined" }, t.sha256));
+                    self.next();
+                }
+            }
             Act::Disagree => self.open(Dialog::Disagree, now),
             Act::AskErase => {
                 self.sync_place();
-                if let Some(d) = self.chosen_disk() {
+                if let Some(d) = self.chosen_disk().filter(|_| self.may_install()) {
                     if matches!(self.snap.other, OtherSystem::Looking | OtherSystem::Named { .. } | OtherSystem::Several(_)) {
                         self.start_choice = Start::Other;
                         self.open(Dialog::Which(Box::new(d)), now);
@@ -422,7 +454,16 @@ impl App {
             Act::NetApplyManual => self.apply_manual(),
             Act::NetCancel => self.net_view = NetView::Main,
             Act::NetJoin => self.join_wifi(),
-            Act::Rescan => self.backend.send(Cmd::Disks),
+            Act::Rescan => {
+                self.erase_ticked = None;
+                self.backend.send(Cmd::Disks);
+            }
+            Act::StartOver => {
+                if let Some(d) = self.chosen_disk() {
+                    self.start_over_asked = false;
+                    self.open(Dialog::StartOver(Box::new(d)), now);
+                }
+            }
             Act::Keyboard => {
                 self.kb_filter.clear();
                 self.open(Dialog::Keyboard, now);
@@ -504,6 +545,17 @@ impl App {
         }
     }
 
+    /// The chosen drive, when installing as it stands would erase what an installation that stopped was put beside.
+    /// There "Start over" is the default answer, and erasing is only taken after it was ticked.
+    pub fn erase_is_a_trap(&self) -> Option<Disk> {
+        self.chosen_disk().filter(|d| d.stopped_beside() && self.chosen_place() == Place::Whole)
+    }
+
+    /// "Install…" can be pressed for the drive and the place that are chosen.
+    pub(crate) fn may_install(&self) -> bool {
+        self.erase_is_a_trap().is_none_or(|d| self.erase_ticked == Some(d.key()))
+    }
+
     /// Looks for other systems whenever the drive or the place on it has changed.
     pub(crate) fn look_for_others(&mut self) {
         let Some(d) = self.chosen_disk() else { return };
@@ -554,6 +606,7 @@ impl App {
     /// The default for a drive that has just been chosen: beside what is there whenever that is possible, because
     /// that keeps everything; erasing the whole drive is a deliberate second choice.
     pub(crate) fn choose_disk(&mut self, d: &Disk) {
+        self.erase_ticked = None;
         self.disk_choice = Some(d.id.clone());
         self.beside = (!d.regions().is_empty()).then_some(0);
         self.beside_region = d.regions().first().cloned();
@@ -795,7 +848,8 @@ impl App {
                 }
             }
             if enter_free && clicked.is_none() {
-                clicked = primary;
+                // where installing would be the trap, "Start over" on the page is the screen's main thing
+                clicked = primary.or_else(|| (self.screen == Screen::Disk && self.erase_is_a_trap().is_some()).then_some(Act::StartOver));
             }
             // Escape is Back where Back exists and is safe
             if escape && !open && clicked.is_none() && f.buttons.iter().any(|b| b.act == Act::Back && b.enabled) {
@@ -1060,7 +1114,7 @@ impl App {
                     let sha = self.agreed_sha256.clone().unwrap_or_default();
                     self.backend.log("info", format!("erasing {} ({}) was confirmed on the screen", disk.model, human_size(disk.size)));
                     let macos = self.chosen_layout().map(|l| l.macos);
-                    self.backend.send(Cmd::InstallStart { disk: *disk, licence_sha256: sha, macos, place: Place::Whole });
+                    self.backend.send(Cmd::InstallStart { disk: *disk, licence_sha256: sha, firmware: self.agreed_firmware.clone(), macos, place: Place::Whole });
                     self.dialog = Dialog::None;
                     self.go(Screen::Region);
                 } else if close {
@@ -1123,7 +1177,7 @@ impl App {
                     let sha = self.agreed_sha256.clone().unwrap_or_default();
                     self.backend.log("info", format!("installing beside what is on {} ({}), into {} at byte {}, was confirmed on the screen", disk.model, human_size(disk.size), human_size(region.size), region.start));
                     let macos = layout.map(|l| l.macos);
-                    self.backend.send(Cmd::InstallStart { disk: *disk, licence_sha256: sha, macos, place: Place::Beside(region) });
+                    self.backend.send(Cmd::InstallStart { disk: *disk, licence_sha256: sha, firmware: self.agreed_firmware.clone(), macos, place: Place::Beside(region) });
                     self.dialog = Dialog::None;
                     self.go(Screen::Region);
                 } else if close {
@@ -1520,7 +1574,7 @@ pub fn bullet(ui: &mut Ui, s: &str) {
 }
 
 pub fn snapshot(b: &Backend) -> Snap {
-    b.state(|s| Snap { net: s.net.clone(), hw: s.hw.clone(), licence: s.licence.clone(), disks: s.disks.clone(), disks_loaded: s.disks_loaded, install: s.install.clone(), versions: s.versions.clone(), translator: s.translator.clone(), start_over: s.start_over.clone(), boot_move: s.boot_move.clone(), other: s.other.clone(), other_zone: s.other_zone.clone(), vendor: s.vendor.clone(), written: s.written.clone(), boot_changed: s.boot_changed, media: s.media.clone() })
+    b.state(|s| Snap { net: s.net.clone(), hw: s.hw.clone(), licence: s.licence.clone(), disks: s.disks.clone(), disks_loaded: s.disks_loaded, install: s.install.clone(), versions: s.versions.clone(), translator: s.translator.clone(), start_over: s.start_over.clone(), boot_move: s.boot_move.clone(), other: s.other.clone(), other_zone: s.other_zone.clone(), vendor: s.vendor.clone(), written: s.written.clone(), boot_changed: s.boot_changed, media: s.media.clone(), firmware: s.firmware.clone() })
 }
 
 /// The first letter as a capital, for a phrase that starts a line.

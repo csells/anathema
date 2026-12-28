@@ -33,6 +33,8 @@ pub struct Ctx {
     /// is in every build whose assets have it. The patch changes Apple's signed shared cache (signed again ad hoc, as the
     /// other cache patches are).
     pub gpu: bool,
+    /// AnxWiFi80211 goes into the kernel collection if the assets have it (firmware::wifi_driver)
+    pub wifi: bool,
 }
 
 /// Every build records this instead of the clock (a file that still has Apple's own mtime keeps it).
@@ -95,7 +97,7 @@ pub(crate) const INSTALLER_APP: &str = "M27Installer.app";
 /// The companion app every system ships, in the assets folder: apps/companion/make-app.sh's arm64 bundle with its
 /// update helper, built on a Mac. The aot step translates its programs.
 pub(crate) const COMPANION_APP: &str = "Anathema.app";
-pub(crate) const COMPANION_PROGRAMS: [&str; 2] = ["Anathema", "anathema-update-helper"];
+pub(crate) const COMPANION_PROGRAMS: [&str; 3] = ["Anathema", "anathema-update-helper", "anathema-driver"];
 
 /// Size, and sha256 for the small asset files, so that a replaced loader or kext rebuilds what uses it.
 fn fingerprint(p: &Path) -> String {
@@ -112,9 +114,24 @@ fn fingerprint(p: &Path) -> String {
     }
 }
 
+/// The root step's parameters with what the person chose in the installer. A choice left out here is not applied when a
+/// build is carried on in the same folder: the finished root step is kept (a merge lost the region that way).
+fn with_choices(params: &str, keyboard: &str, region: &str) -> String {
+    format!("{params}{keyboard}{region}")
+}
+
+/// The language the installed system really starts in, from payload::region's stamp: a language without a country is not
+/// set at all, macOS stays English then. The icon store must name the localization that gives, macOS empties it otherwise.
+fn system_language(region: &str) -> String {
+    let mut parts = region.trim_start_matches(" region ").split(',');
+    let mut next = || parts.next().unwrap_or_default();
+    let (zone, country, language) = (next(), next(), next());
+    anathema_rootapply::region::choice(zone, country, language).locale.map_or_else(|| "en".into(), |(l, c)| anathema_rootapply::region::localization(&l, &c).to_string())
+}
+
 /// What the kernel step is made from.
-fn kernel_params(assets: &Path, test_vm: bool) -> String {
-    format!("{}{} {} {} {}", kc::stamp(), if test_vm { " test-vm" } else { "" }, fingerprint(&assets.join("AnathemaAccel.kext")), fingerprint(&assets.join("AnathemaACPIPlatform.kext")), fingerprint(&assets.join("AnathemaAMFI.kext")))
+fn kernel_params(assets: &Path, test_vm: bool, wifi: bool) -> String {
+    format!("{}{}{} {} {} {}", kc::stamp(), if test_vm { " test-vm" } else { "" }, if wifi { "" } else { " no-wifi" }, fingerprint(&assets.join("AnathemaAccel.kext")), fingerprint(&assets.join("AnathemaACPIPlatform.kext")), fingerprint(&assets.join("AnathemaAMFI.kext")) + " " + &fingerprint(&assets.join("AnathemaSandbox.kext")))
         + &kc::OPTIONAL_KEXTS.iter().map(|(k, _)| fingerprint(&assets.join(k))).collect::<String>()
 }
 
@@ -207,6 +224,7 @@ pub fn run(a: &Args) -> Result<()> {
         aot_glue: String::new(),
         test_vm: a.flag("test-vm"),
         gpu: a.flag("gpu"),
+        wifi: true,
     };
     let mut ctx = ctx;
     ctx.clang = a.path("clang").or_else(|| Some(ctx.assets.join("clang").join("bin").join(executable("clang"))).filter(|p| p.is_file()));
@@ -306,6 +324,7 @@ pub fn run(a: &Args) -> Result<()> {
     need(ctx.assets.join("AnathemaAccel.kext/Contents/Info.plist"), "the prebuilt AnathemaAccel.kext")?;
     need(ctx.assets.join("AnathemaACPIPlatform.kext/Contents/Info.plist"), "the prebuilt AnathemaACPIPlatform.kext (the platform driver)")?;
     need(ctx.assets.join("AnathemaAMFI.kext/Contents/Info.plist"), "the prebuilt AnathemaAMFI.kext (without it third-party apps do not start)")?;
+    need(ctx.assets.join("AnathemaSandbox.kext/Contents/Info.plist"), "the prebuilt AnathemaSandbox.kext (the Sandbox policy Quarantine.kext links against)")?;
     // --installed: the volume goes straight onto the target disk (the online installer), so it gets no on-stick disk
     // installer: no app, no installer-mode marker, no agent, DiskArbitrationAgent left on
     let installed = a.flag("installed");
@@ -354,7 +373,7 @@ pub fn run(a: &Args) -> Result<()> {
     }
     let mut steps = Steps { done: ctx.out.join(".done"), key: env!("CARGO_PKG_VERSION").into() };
     // the kernel collection holds the trust cache, which is made from the finished volume, so it is linked after the
-    // volume; the Kernel Debug Kit it is made from (the long part) is fetched beside the extraction and translation
+    // volume, and its parts, which the volume holds, are made before it; the Kernel Debug Kit it is made from (the long part) is fetched beside the extraction and translation
     let kdk_job = {
         let ctx = ctx.clone();
         std::thread::spawn(move || kc::fetch_kdk(&ctx))
@@ -496,7 +515,8 @@ pub fn run(a: &Args) -> Result<()> {
     };
     let companion_build = crate::rt::commit(&ctx.assets.join("rt"));
     let companion_stamp = format!("{} {companion_build}", fingerprint(&companion));
-    let root_params = format!("r{ROOT_REV} {account_stamp} {} {deterministic} {installer_stamp} {companion_stamp}{}{}{keyboard_stamp}", if from_entries { "entries dcache" } else { "tree" }, if carry { " carry" } else { "" }, if ctx.test_vm { " test-vm" } else { "" });
+    let root_params = format!("r{ROOT_REV} {account_stamp} {} {deterministic} {installer_stamp} {companion_stamp}{}{}", if from_entries { "entries dcache" } else { "tree" }, if carry { " carry" } else { "" }, if ctx.test_vm { " test-vm" } else { "" });
+    let root_params = with_choices(&root_params, &keyboard_stamp, &region_stamp);
     // the Metal layer goes into every system whose assets have it (the installers' do); without it apps get no Metal
     let metal = payload::has_metal_layer(&ctx.assets);
     if !metal {
@@ -504,6 +524,15 @@ pub fn run(a: &Args) -> Result<()> {
     }
     let root_params = if metal { format!("{root_params} metal {} {}", fingerprint(&ctx.assets.join(payload::GPU_VULKAN)), fingerprint(&ctx.assets.join(payload::GPU_METAL))) } else { root_params };
     let root_params = if ctx.gpu { format!("{root_params} gpu") } else { root_params };
+    // only the installer runs on the PC it installs (--installed): a stick may be for another one
+    if ctx.assets.join("AnxWiFi80211.kext/Contents/Info.plist").is_file() {
+        let (wifi, line) = crate::firmware::wifi_driver(crate::check::pci().filter(|_| installed).as_deref());
+        ctx.wifi = wifi;
+        ev::log(line);
+    }
+    // the volume takes the parts of the kernel collection along, so they are made before it. The Debug Kit is long here
+    let parts_params = kernel_params(&ctx.assets, ctx.test_vm, ctx.wifi);
+    let root_params = format!("{root_params} {parts_params}");
     if ctx.gpu {
         for a in [payload::GPU_VULKAN, payload::GPU_METAL, "AnathemaFB.kext"] {
             if !ctx.assets.join(a).exists() {
@@ -511,21 +540,27 @@ pub fn run(a: &Args) -> Result<()> {
             }
         }
     }
+    let root_params = format!("{root_params}{}", crate::firmware::stamp(&ctx.cache));
     if ctx.test_vm && !ctx.assets.join("nocry-adbd").is_file() {
         return fail("assets", "--test-vm needs assets/nocry-adbd (tools/m27/adbd)", "");
     }
+    let parts = ctx.out.join("kernel-parts");
+    kdk_job.join().map_err(|_| anyhow::anyhow!("fetching the Kernel Debug Kit panicked"))??;
+    steps.run("kernel-parts", "Preparing the drivers", &parts_params, || kc::parts(&ctx, &parts))?;
     steps.run("root", "Assembling and patching the system", &root_params, || {
         let _ = std::fs::remove_dir_all(&tree);
         let _ = std::fs::remove_file(&manifest);
         if from_entries {
             // the root is put together in memory when the volume is written; only the payload goes to disk
             payload::make(&inputs, &aot_dir, &pay, &account, app, &companion, &companion_build, true, ctx.gpu)?;
+            payload::collection_parts(&pay, &parts)?;
             if ctx.test_vm {
                 payload::test_vm(&pay, &ctx.assets.join("nocry-adbd"))?;
             }
             if metal {
                 payload::metal_layer(&pay, &ctx.assets)?;
             }
+            crate::firmware::payload(&pay, &ctx.cache)?;
             if ctx.gpu {
                 payload::gpu(&pay)?;
             }
@@ -534,12 +569,14 @@ pub fn run(a: &Args) -> Result<()> {
         let base = ctx.out.join("base.jsonl");
         root::assemble(&inputs, &aot_dir, &tree, &base)?;
         payload::make(&inputs, &aot_dir, &pay, &account, app, &companion, &companion_build, false, ctx.gpu)?;
+        payload::collection_parts(&pay, &parts)?;
         if ctx.test_vm {
             payload::test_vm(&pay, &ctx.assets.join("nocry-adbd"))?;
         }
         if metal {
             payload::metal_layer(&pay, &ctx.assets)?;
         }
+        crate::firmware::payload(&pay, &ctx.cache)?;
         if ctx.gpu {
             payload::gpu(&pay)?;
         }
@@ -560,7 +597,7 @@ pub fn run(a: &Args) -> Result<()> {
     // compress::compressible allows (text the system never maps); --no-compress writes them all plain
     let compress = !a.flag("no-compress");
     // "auto5": sized from the writer's block estimate + HEADROOM (3.25 GiB since auto5); no clock or random values
-    let apfs_params = format!("trust-cache1 {}{}{}", size_arg.as_deref().unwrap_or("auto5"), match (compress, target.is_some()) { (true, true) => " compress-lzvn8 allowlist2 fused", (true, false) => " compress-lzvn8 allowlist2", _ => "" }, target.as_ref().map(|t| format!(" onto {} reserving {reserve}", t.display())).unwrap_or_default());
+    let apfs_params = format!("trust-cache1 icons2 {}{}{}", size_arg.as_deref().unwrap_or("auto5"), match (compress, target.is_some()) { (true, true) => " compress-lzvn8 allowlist2 fused", (true, false) => " compress-lzvn8 allowlist2", _ => "" }, target.as_ref().map(|t| format!(" onto {} reserving {reserve}", t.display())).unwrap_or_default());
     steps.run("apfs", "Writing the macOS volume", &apfs_params, || {
         // a stale value must never describe a new image
         let _ = std::fs::remove_file(ctx.out.join("apfs.used"));
@@ -573,6 +610,27 @@ pub fn run(a: &Args) -> Result<()> {
             ev::log(format!("{} inodes ({} with ownership from the installer)", t.inodes.len(), stats.from_manifest));
             t
         };
+        // the first login shows the Dock without waiting for hundreds of icon drawings; without them it is only slower
+        let language = system_language(&region_stamp);
+        let account = anathema_media::icons::Account { uuid: fixed.uuid.as_deref().unwrap_or_default(), uid: 501, gid: 20 };
+        let free = root::mem_available();
+        let drawn = match anathema_media::icons::at_once(free) {
+            0 => "too little to draw icons".to_string(),
+            n => format!("drawing {n} at once"),
+        };
+        ev::log(format!("icons: built {}; {} MB of memory free, {drawn}", anathema_media::icons::PACKED, free.map_or("unknown".into(), |b| (b >> 20).to_string())));
+        let t0 = std::time::Instant::now();
+        match anathema_media::icons::add(&mut t, &account, fetch::BUILD, &language, BUILD_TIME_NS, free) {
+            // the release checks look for these lines
+            Ok(r) => {
+                let seconds = t0.elapsed().as_secs_f32();
+                for (what, m) in [("icon preparation", &r.containers), ("app icons", &r.apps)] {
+                    let of = if what == "app icons" { "apps" } else { "programs" };
+                    ev::log(format!("{what}: {} {of}, {} entries, {} pictures, {} MB in {seconds:.1} s; {} left to macOS: {}", m.icons, m.entries, m.pictures, m.bytes >> 20, m.left.len(), m.left.join("; ")));
+                }
+            }
+            Err(e) => ev::log(format!("icon preparation FAILED, macOS draws all icons itself: {e:#}")),
+        }
         // before the files are compressed. Without a list nothing on the volume is a platform program, so Apple's own
         // daemons would lose the keys AnathemaAMFI keeps for platform code: no list, no install
         trust_cache(&ctx, &inputs, &aot_dir, &t, &volume_opts(&account_stamp, deterministic, 0).vol_uuid)
@@ -668,10 +726,9 @@ pub fn run(a: &Args) -> Result<()> {
         Ok(())
     })?;
 
-    // the kernel step (the KDK's kernel and kexts, the kernel collection with the trust cache of the volume)
+    // the kernel step (the kernel collection, from the parts the volume took along and with its trust cache)
     let kernel = ctx.out.join("kernel");
-    kdk_job.join().map_err(|_| anyhow::anyhow!("fetching the Kernel Debug Kit panicked"))??;
-    let kc_params = kernel_step(&ctx, &mut steps, &kernel)?;
+    let kc_params = kernel_step(&ctx, &mut steps, &parts, &kernel)?;
 
     let esp = ctx.out.join("esp");
     let vol_uuid_now = std::fs::read_to_string(&uuid_file).unwrap_or_default();
@@ -707,9 +764,9 @@ fn placed_room(target: u64, scratch: Option<u64>) -> Option<String> {
 
 /// The kernel step: the kernel and the kernel collection, which carries the volume's trust list. Without a usable list
 /// it fails, and so does the build. Returns the step's parameters (the boot partition's step builds on them).
-fn kernel_step(ctx: &Ctx, steps: &mut Steps, kernel: &Path) -> Result<String> {
-    let kc_params = kernel_params(&ctx.assets, ctx.test_vm) + &fingerprint(&ctx.out.join(TRUST_CACHE));
-    steps.run("kernel", "Preparing the kernel", &kc_params, || kc::build(ctx, kernel))?;
+fn kernel_step(ctx: &Ctx, steps: &mut Steps, parts: &Path, kernel: &Path) -> Result<String> {
+    let kc_params = kernel_params(&ctx.assets, ctx.test_vm, ctx.wifi) + &fingerprint(&ctx.out.join(TRUST_CACHE));
+    steps.run("kernel", "Preparing the kernel", &kc_params, || kc::build(ctx, parts, kernel))?;
     Ok(kc_params)
 }
 
@@ -827,6 +884,7 @@ mod tests {
             aot_glue: String::new(),
             test_vm: false,
             gpu: false,
+            wifi: true,
         };
         let entry = |flags| tc::Entry { cdhash: [1; 20], hash_type: tc::HASH_SHA256, flags };
         let mut damaged = tc::encode(&[7; 16], &[entry(tc::FLAG_M27AOT)]).unwrap();
@@ -842,7 +900,7 @@ mod tests {
                 std::fs::write(ctx.out.join(TRUST_CACHE), l).unwrap();
             }
             let mut steps = Steps { done: ctx.out.join(".done"), key: "k".into() };
-            let e = kernel_step(&ctx, &mut steps, &ctx.out.join("kernel")).expect_err(what);
+            let e = kernel_step(&ctx, &mut steps, &ctx.out.join("kernel-parts"), &ctx.out.join("kernel")).expect_err(what);
             assert!(format!("{e:#}").contains("without the trust cache"), "{what}: {e:#}");
             assert!(!ctx.out.join(".done/kernel").exists() && !ctx.out.join("kernel").exists(), "{what}");
         }
@@ -900,6 +958,28 @@ mod tests {
         assert!(first == second, "two default writes differ");
     }
 
+    /// An installation carried on after a Wi-Fi card was added or removed links the collection again.
+    #[test]
+    fn a_wifi_card_added_reruns_the_kernel_steps() {
+        let d = std::env::temp_dir().join(format!("anathema-wifi-stamp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("done")).unwrap();
+        for step in ["kernel-parts", "kernel"] {
+            let runs = |wifi| {
+                let mut ran = false;
+                Steps { done: d.join("done"), key: "k".into() }.run(step, step, &kernel_params(&d, false, wifi), || {
+                    ran = true;
+                    Ok(())
+                }).unwrap();
+                ran
+            };
+            assert!(runs(false) && !runs(false), "{step}: once without a card");
+            assert!(runs(true) && !runs(true), "{step}: again with one");
+            assert!(runs(false), "{step}: again without");
+        }
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
     /// The kernel collection is copied onto the boot partition: a changed kext has to lay that out again.
     #[test]
     fn a_changed_kext_reruns_the_esp_step() {
@@ -910,7 +990,7 @@ mod tests {
         let kext = d.join("assets/AnathemaAccel.kext/binary");
         let esp_runs = || {
             let assets = d.join("assets");
-            let params = esp_params(&assets, &kernel_params(&assets, false), "uuid");
+            let params = esp_params(&assets, &kernel_params(&assets, false, true), "uuid");
             let mut ran = false;
             Steps { done: d.join("done"), key: "k".into() }.run("esp", "esp", &params, || {
                 ran = true;
@@ -923,6 +1003,57 @@ mod tests {
         assert!(!esp_runs());
         std::fs::write(&kext, b"two").unwrap();
         assert!(esp_runs());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn the_icon_store_names_the_language_the_system_starts_in() {
+        for (region, language) in [
+            ("", "en"),
+            (" region Europe/Berlin,DE,de", "de"),
+            (" region Europe/Berlin,,de", "de"),
+            (" region ,BR,pt-BR", "pt-BR"),
+            (" region Asia/Shanghai,CN,zh-Hans", "zh-Hans"),
+            (" region Europe/Berlin,,", "en-GB"),
+            (" region America/New_York,,", "en"),
+            (" region America/Mexico_City,MX,es", "es-419"),
+            // no country to be found: the root step leaves the language out
+            (" region UTC,,de", "en"),
+            (" region ,,de", "en"),
+        ] {
+            assert_eq!(system_language(region), language, "{region:?}");
+        }
+    }
+
+    /// "Try again" in the same build folder with another keyboard, time zone, region or language: the root step runs
+    /// again. With the same ones it is kept.
+    #[test]
+    fn another_choice_runs_the_root_step_again() {
+        let d = std::env::temp_dir().join(format!("anathema-choices-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let account = d.join("creds");
+        std::fs::create_dir_all(&account).unwrap();
+        std::fs::create_dir_all(d.join(".done")).unwrap();
+        let ran = |keyboard, zone, region, language| {
+            let keyboard = payload::keyboard(&account, keyboard).unwrap();
+            let region = payload::region(&account, zone, region, language).unwrap();
+            let mut steps = Steps { done: d.join(".done"), key: "k".into() };
+            let mut ran = false;
+            steps.run("root", "", &with_choices("r1", &keyboard, &region), || {
+                ran = true;
+                Ok(())
+            }).unwrap();
+            ran
+        };
+        let (de, berlin) = (Some("de"), Some("Europe/Berlin"));
+        assert!(ran(de, berlin, Some("DE"), de), "the first build");
+        assert!(!ran(de, berlin, Some("DE"), de), "the same choices again");
+        assert!(ran(de, Some("Europe/Vienna"), Some("DE"), de), "another time zone");
+        assert!(ran(de, Some("Europe/Vienna"), Some("AT"), de), "another region");
+        assert!(ran(de, Some("Europe/Vienna"), Some("AT"), Some("fr")), "another language");
+        assert!(ran(Some("us"), Some("Europe/Vienna"), Some("AT"), Some("fr")), "another keyboard");
+        assert!(ran(Some("us"), None, None, None), "no region chosen any more");
+        assert!(!ran(Some("us"), None, None, None), "still none");
         std::fs::remove_dir_all(&d).unwrap();
     }
 

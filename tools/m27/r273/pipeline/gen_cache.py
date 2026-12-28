@@ -15,9 +15,13 @@ Re-signing (the x86_64 kernel rejects the Rosetta caches' 16 KiB pages): tools/m
 code directory over the patched file; the new superblob is written at codeSignatureOffset (overwriting, the file grows
 if it is bigger, exactly like the fix passes' `dd conv=notrunc`) and its size at header offset 0x30.
 """
-import mmap, os, shutil, struct, subprocess, sys, uuid
+import hashlib, mmap, os, re, shutil, struct, subprocess, sys, uuid
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)  # python3 -I leaves it out
+import cisoft
+import sysfolders
+
 RESIGN = os.path.normpath(os.path.join(HERE, '..', '..', 'resign_cache.py'))
 
 # the x86_64 cache of builds.conf's M27_BUILD (26C62). The symbol lookup would also patch a newer host's cache without
@@ -31,13 +35,13 @@ CACHES = SPLIT + [
     'System/DriverKit/System/Library/dyld/dyld_shared_cache_x86_64.symbols',
 ]
 
+OPENCL = '/System/Library/Frameworks/OpenCL.framework/Versions/A/OpenCL'
 CD = '/System/Library/Frameworks/CoreDisplay.framework/Versions/A/CoreDisplay'
 QC = '/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore'
 SL = '/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/SkyLight'
 TCC = '/System/Library/PrivateFrameworks/TCC.framework/Versions/A/TCC'
-SECINIT = '/usr/lib/system/libsystem_secinit.dylib'
-SANDBOX = '/usr/lib/system/libsystem_sandbox.dylib'
 XPC = '/usr/lib/system/libxpc.dylib'
+CG = '/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics'
 DISPATCH = '/usr/lib/system/libdispatch.dylib'
 OBJC = '/usr/lib/libobjc.A.dylib'
 SPD = '/System/Library/PrivateFrameworks/SpotlightDaemon.framework/Versions/A/SpotlightDaemon'
@@ -45,12 +49,15 @@ DISPLAY_STATE = '__ZL32get_current_display_system_statev'
 SW_CAPTURE = '__ZN12CompositorSW20CreateCaptureSurfaceE6CGRectjj13WSPixelFormatfbP12CGColorSpacejy'
 EXF = '/System/Library/Frameworks/ExtensionFoundation.framework/Versions/A/ExtensionFoundation'
 PKIT = '/System/Library/PrivateFrameworks/PlugInKit.framework/Versions/A/PlugInKit'
+RB = '/System/Library/PrivateFrameworks/RenderBox.framework/Versions/A/RenderBox'
 ASI = '/System/Library/PrivateFrameworks/AppleSystemInfo.framework/Versions/A/AppleSystemInfo'
 ROI = '__ZN2CA3OGL18prepare_layers_roiERNS0_8RendererEPNS0_5LayerERKNS0_6GstateEPS4_'
 
 # (image, function, offset in it, old hex, new hex, what) -- INSTALLER_INVENTORY.md section 3 / tools/m27/cache273.md
 # old covers the patched instruction, for short patches also a neighbour, so a changed function can't match by chance.
-# unwind273 is not in this list: it is data, located by cie_site().
+# unwind273 and opencl273 are not in this list: they are data, located by cie_site() and opencl_site(). fix273rf neither:
+# sysfolders.py puts our own code behind Security.framework and leads Security's import of statfs to it. Nor fix273ci:
+# cisoft.py puts our own code behind CoreImage.framework.
 PATCHES = [
     (CD, '__ZN11CoreDisplay16UseIOPresentmentEv', 0x0, '803d16', '31c0c3', 'fix40 CoreDisplay UseIOPresentment() -> false'),
     (CD, '_CoreDisplay_CreateDisplayForCGXDisplayDevice', 0xb1d, '80b84c01000001740a', '80b84c010000019090', 'fix42 MetalDevice assert'),
@@ -58,9 +65,6 @@ PATCHES = [
     (SL, DISPLAY_STATE, 0xd1b, '83bdf0fcffff05', '83bdf0fcffff7f', 'fix45 mode gate'),
     (SL, DISPLAY_STATE, 0x1293, '83bdd0fdffff04', '83bdd0fdffff7f', 'fix45 record gate'),
     (QC, ROI, 0x103, '0f847b0f0000', '660f1f440000', 'fix63 ogl prepare_layers_roi assert'),
-    (SECINIT, '__libsecinit_initializer', 0x87, '84c0741c', '84c0eb1c', 'fix273m libsecinit skip AppSandbox'),
-    (SANDBOX, '_sandbox_init_with_parameters', 0x0, '554889e5', '31c0c390', 'fix273m sandbox_init_with_parameters -> 0'),
-    (SANDBOX, '_sandbox_apply_bytecode', 0x0, '554889e5', '31c0c390', 'fix273m sandbox_apply_bytecode -> 0'),
     (TCC, '_TCCAccessLaunchDisclosurePromptIfNeeded', 0x0, '554889e5', 'c34889e5', 'fix273o TCCAccessLaunchDisclosurePromptIfNeeded -> ret'),
     (XPC, '__xpc_objc_main', 0xe0, '85c07510', '85c0eb10', 'fix273y libxpc _xpc_objc_main sandbox_check trap skipped'),
     (SL, '__XSecureCursorPositionTakeAssertion', 0x5e, '84c0742e', '84c0eb2e', 'fix273cs SkyLight XSecureCursorPositionTakeAssertion always refused (a UserNotificationCenter alert took it and then every app activation was denied)'),
@@ -73,11 +77,25 @@ PATCHES = [
      '31c04889442428894424204889df4489f64489ea4489f980f9077502b104',
      'fix273hf SkyLight software screen capture has no half float: ask for BGRA8'),
     (SL, SW_CAPTURE, 0xd0, '4489f2', '8b5350', 'fix273hf SkyLight software capture IOSurface takes the format the surface holds'),
+    # x86_64 only: a program often ended after CoreGraphics had refused a PDF (see payload.rs). One call -> one long nop
+    (CG, '_CGPDFDocumentCreateWithProvider', 0xf4e, '4c89f7e8b61d9700', '0f1f840000000000',
+     'fix273pdf CoreGraphics: a refused PDF no longer ends the program'),
+    # An OpenGL surface without any area (0x0, 480x0) ended its program at the first frame (Telegram, seconds after its
+    # start): a window without pixels has no backing store that could be put into an update, so there was nothing to
+    # draw into and no update to end. A width or height below 1 is 1 here, so there is always one pixel:
+    #   w = max(w, 1); h = max(h, 1), kept in its slot, where the length of the bits is worked out from it;
+    #   on to the running update if there is one (the zero flag on entry), else begin one with (int)w, (int)h
+    # Sizes of 1 and more give the numbers they gave before. The rest of the 82 bytes is int3. test_empty_gl.py runs them.
+    (SL, '_SLSGetWindowBackingStoreInformation', 0x111,
+     'sha256!:2fb06c8821cdf07d93a643e4b0016b37ec6f18476d2e2696b29296e2e31b9e65',
+     '48b8000000000000f03f66480f6ed0f20f104580f20f5fc2f20f104d90f20f5fcaf20f114d90754cf2480f2cf0f2480f2cd1eb1ecccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc',
+     'fix273gl SkyLight: an empty window lends OpenGL one pixel to draw into'),
     # x86_64 CoreSpotlight has no -[CSSearchQueryContext compiledRankingFactsConfiguration] (arm64 does): skip the one send
     (SPD, '-[SPCoreSpotlightTask _makeSIQueryWithQueryString:queryContext:]', 0x147f, '41ffd748898370010000',
      '31c09048898370010000', 'fix273sq SpotlightDaemon unimplemented compiledRankingFactsConfiguration send -> nil'),
-    # nothing is sandboxed here (fix273m), so an extension has no container and both hosts raise "plugin has invalid
-    # sandbox or container: error 22": every app extension died at launch. SECURITY: this accepts a missing container
+    # written when nothing was sandboxed (fix273m skipped libsecinit's app sandbox), so no extension had a container and
+    # both hosts raised "plugin has invalid sandbox or container: error 22". App-sandboxed extensions have one now
+    # (AnathemaSandbox), so this only matters for an extension without the app sandbox. SECURITY: this accepts a missing container
     # only when the extension's own executable (proc_pidpath) is under /System, and not under /System/V(olumes).
     # /System is root-writable on Anathema: the point is that only root can add an extension that skips the check.
     # Every other extension is refused as before. Replaces the refusal's log-and-zero block with:
@@ -92,6 +110,16 @@ PATCHES = [
      'bf04000000e87ce5fdff4889c7e8c27a01004989c64889c7be10000000e8f47a010084c00f856b0100004c89f7ff15231af4274531e4eb14',
      'e8916452eb99b604974c8db5d0fbffff4c89f6e8287752eb91e31848b82f53797374656d2f493906410f94c441807e085675034531e4eb14',
      'fix273pk PlugInKit /System extension without a sandbox container accepted'),
+    # Without Metal RenderBox fills and clips with a "distance" path (the highlight lines of app icons) through a mask that
+    # it makes in the path's own units: about 1024 pixels for every icon, however small, then Core Graphics shrinks it.
+    # The 59 bytes that make the mask's transform (the path's own, or none) are replaced by the scale of the context:
+    #   t = CGContextGetCTM(context); s = max(sqrt(t.a^2 + t.b^2), 1/4); transform = s times the unit matrix (only its scale is used)
+    # 1/4 keeps small icons as they were (no pixel differs by more than 12 of 255). The number 1/16 = (1/4)^2 lies in the
+    # code as the operand of a mov. The call is relative and belongs to 26C62's cache. test_icon_mask.py runs the bytes.
+    (RB, '__ZNK2RB8Coverage4Path15make_image_maskERNS_9CGContextE', 0x11c,
+     'sha256:5436c29c99cb5228b272595f7f2bfe99a04c32a9c64aa731e66cfc43c26b393b',
+     '498b37488dbdb0faffffe8cd371200660f5a000f59c0f20f7cc0b90000803df30f5f05f4fffffff30f51c00f5ac00f1100660fc6c0010f11401090',
+     'fix273im RenderBox makes the line masks of icons at the size they are drawn'),
     # AppleSystemInfo names an x86 processor from a table of the chips Apple sold, any other reads "Unknown". The whole
     # function is replaced by cpuname.c (cpuname.bin, its two calls pointed at 26C62's cache), 547 bytes in the 549 it had.
     # test_cpuname.py runs those bytes and checks that they are the ones below.
@@ -129,6 +157,16 @@ class Cache:
     def read(self, va, n):
         _rel, off, m = self.loc(va)
         return m[off:off + n]
+
+    def stays_writable(self, va):
+        """Is this address in a mapping that programs may write to, also after dyld has set the pointers?"""
+        for _base, _size, _off, _rel, m in self.maps:
+            table, n = struct.unpack_from('<II', m, 0x138)  # mappingWithSlideOffset/Count
+            for i in range(n):
+                base, size, _o, _so, _ss, flags, _max, prot = struct.unpack_from('<QQQQQQII', m, table + 56 * i)
+                if base <= va < base + size:
+                    return prot & 2 != 0 and not flags & 4  # 4: const data
+        sys.exit(f'address {va:#x} is not in the cache')
 
     def load_commands(self, image):
         if image not in self.images:
@@ -182,6 +220,47 @@ def cie_site(cache):
     return at, '9b04000000', new.hex(), what
 
 
+# OpenCL's path to its CPU engine, whole, with the NUL before and after it
+ENGINE = b'\0/System/Library/Frameworks/OpenCL.framework/Libraries/libcldcpuengine.dylib\0'
+
+
+def opencl_site(cache):
+    """opencl273: OpenCL finds no CPU engine, so it offers no CPU device, as on an arm64 Mac.
+
+    Without Metal, Core Image draws with that device: Apple's CVMServer compiles each filter into a library. It writes
+    section __compact_unwind of segment __LD into __TEXT and marks the file as made for SDK 27.3; dyld refuses that from
+    SDK 27.0 on. Before that the library's signature is refused, because nothing here registers it. So Preview's
+    pictures stayed blank on a PC without Metal. Without the device Core Image draws with OpenGL's software renderer
+    (in WindowServer with its own, see cisoft.py). With Metal it asks for neither. One letter of the path is changed;
+    OpenCL handles an engine it can't load itself.
+    Found by its text in OpenCL's strings, not by an address: another text or a second copy stops the build."""
+    what = "opencl273 OpenCL finds no CPU engine -> Core Image's software renderer without Metal"
+    va, size = cache.section(OPENCL, b'__cstring')
+    text = cache.read(va, size)
+    new = ENGINE.replace(b'libcld', b'libxld')
+    hits = [m.start() for m in re.finditer(b'(?=%s|%s)' % (re.escape(ENGINE), re.escape(new)), text)]
+    if len(hits) != 1:
+        sys.exit(f'{OPENCL}: its path to the CPU engine is there {len(hits)} times, not once ({what})')
+    return va + hits[0], ENGINE.hex(), new.hex(), what
+
+
+def wanted(have, old, where, what):
+    """Whether the patch goes over the bytes have (hex). An old that is a hash (of all the bytes new replaces) belongs to a
+    patch macOS runs without: over other code it is left out. With sha256! the patch must fit, and other code stops the build."""
+    if old.startswith('sha256!:'):
+        if hashlib.sha256(bytes.fromhex(have)).hexdigest() != old[8:]:
+            sys.exit(f'{where}: other code than expected ({what}); not the code this patch was made for')
+        return True
+    if old.startswith('sha256:'):
+        same = hashlib.sha256(bytes.fromhex(have)).hexdigest() == old[7:]
+        if not same:
+            print(f"warning: {where}: other code than expected, Apple's stays as it is (left out: {what})", file=sys.stderr)
+        return same
+    if not have.startswith(old):
+        sys.exit(f'{where}: expected {old}, found {have[:len(old)]} ({what}); not the code this patch was made for')
+    return True
+
+
 def main():
     out = sys.argv[1]
     root = sys.argv[2] if len(sys.argv) > 2 else '/System/Volumes/Preboot/Cryptexes/Rosetta'
@@ -191,7 +270,7 @@ def main():
         sys.exit(f'{root}: dyld cache {found}, not {CACHE_UUID}: this is not the 26C62 cache')
     sites = [(cache.symbol(image, func) + off, old, new, what) for image, func, off, old, new, what in PATCHES]
     todo = {}
-    for va, old, new, what in sites + [cie_site(cache)]:
+    for va, old, new, what in sites + [cie_site(cache), opencl_site(cache)] + sysfolders.sites(cache) + cisoft.sites(cache):
         rel, off, _m = cache.loc(va)
         todo.setdefault(rel, []).append((off, old, new, what))
     for rel in CACHES:
@@ -207,8 +286,8 @@ def main():
                     # rebuilding from an earlier payload cache (the host may have moved past 26C62): already there
                     print(f'already {rel}+{off} {what}')
                     continue
-                if not have.startswith(old):
-                    sys.exit(f'{rel}+{off}: expected {old}, found {have[:len(old)]} ({what}); not the code this patch was made for')
+                if not wanted(have, old, f'{rel}+{off}', what):
+                    continue
                 f.seek(off)
                 f.write(bytes.fromhex(new))
                 print(f'patched {rel}+{off} {old}->{new} {what}')

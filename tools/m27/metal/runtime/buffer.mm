@@ -2,6 +2,7 @@
 // buffer.mm: MTLBuffer on a Vulkan buffer with a device address (spec 04 §4.3).
 #import "runtime.h"
 #import "texture.h"
+#include <algorithm>
 #include <atomic>
 #include "calltimes.h"
 
@@ -12,13 +13,17 @@ bool gRecycle = [] {
 	return on;
 }();
 
+// client memory from this size on is used in place (AnaVk::importHost), below that a copy costs less than the mapping
+static constexpr NSUInteger kInPlaceMin = 256 << 10;
+
 @implementation AnaBuffer {
 	AnaMemRef _mem;
 	NSUInteger _length;
 	MTLResourceOptions _options;
 	MTLPurgeableState _purgeable;
 	void *_client;
-	void (^_dealloc)(void *, NSUInteger);
+	BOOL _inPlace; // the client's pages are the buffer
+	void (^_dealloc)(void *, NSUInteger); // copied client memory only
 	std::atomic<bool> _needsZero;
 }
 
@@ -40,6 +45,16 @@ bool gRecycle = [] {
 	// Shared and Managed (deprecated: same as Shared, spec 01 §1.0) are host-visible; Private is device-local
 	bool host = sm != MTLStorageModePrivate || noCopy;
 	AnaAlloc a;
+	uint64_t at = 0;
+	if (noCopy && len >= kInPlaceMin && !((uint64_t)noCopy & (std::max<uint64_t>(4096, d.vk->hostAlign) - 1)) && d.vk->importHost(noCopy, len, a, &at)) {
+		_mem = std::make_shared<AnaMem>(a);
+		// the program gets its pages back when the memory object dies: a command buffer holds that until completion, also one
+		// with unretained references, which does not hold the MTLBuffer
+		if (dealloc) _mem->gone = ^{ dealloc(noCopy, len); };
+		_client = noCopy;
+		_inPlace = YES;
+		return self;
+	}
 	std::string why;
 	const bool rec = noCopy && gRecycle;
 	if (rec ? !d.vk->takeRecycled(len, a) : !d.vk->alloc(len, host, a, &why)) {
@@ -88,7 +103,7 @@ bool gRecycle = [] {
 }
 
 - (AnaMemRef)mem { return _mem; }
-- (void *)clientBytes { return _client; }
+- (void *)clientBytes { return _inPlace ? nullptr : _client; }
 - (NSUInteger)length { return _length; }
 - (void *)contents { return _client ? _client : _mem->a.map; }
 - (BOOL)takeNeedsZero { return _needsZero.exchange(false); }
@@ -133,7 +148,7 @@ bool gRecycle = [] {
 	if (d.textureType == MTLTextureTypeTextureBuffer)
 		return [[AnaBufferTexture alloc] initWithDevice:self.anaDevice buffer:self offset:o bytesPerRow:b descriptor:d];
 	const AnaFormat *f = anaFormat(d.pixelFormat);
-	if (d.textureType != MTLTextureType2D || !f || f->depth || f->stencil || d.mipmapLevelCount != 1 || !b || b % f->bytes ||
+	if (d.textureType != MTLTextureType2D || !f || f->blockW > 1 || f->depth || f->stencil || d.mipmapLevelCount != 1 || !b || b % f->bytes ||
 	    o + b * (d.height - 1) + d.width * f->bytes > self.length) {
 		anaLog("linear texture over a buffer: unsupported layout (type %lu format %lu bpr %lu)", (unsigned long)d.textureType,
 		       (unsigned long)d.pixelFormat, (unsigned long)b);

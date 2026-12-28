@@ -124,7 +124,8 @@ KEXT_HOW="a Mac-built one, or M27_KEXT_LINUX=1 to build it here (needs tools/m27
 kext_build() {
   local src=$S/${1}_src
   local from=$M27T/kext/$1; [ -d "$from" ] || from=$M27T/kext-local/$1     # not in the drivers submodule (yet)
-  rm -rf "$src"; cp -R "$from" "$src"; cp -R "$M27T/kext/shared" "$S/"     # some include ../shared/
+  rm -rf "$src" "$S/shared"; cp -R "$from" "$src"
+  cp -R "$M27T/kext/shared" "$S/shared" # some sources include ../shared/*.h
   if [ "$KEXT_BUILD" = native ]; then (cd "$src" && bash ./build.sh) >"$S/${1}_build.log" 2>&1
   else SDK=$KEXT_SDK bash "$M27T/kext/portable/build.sh" "$src" >"$S/${1}_build.log" 2>&1; fi ||
     { grep -m10 -E 'error|anathema-kextld' "$S/${1}_build.log" >&2; die "$1 build failed (log: $S/${1}_build.log)"; }
@@ -208,6 +209,15 @@ elif [ -n "$KEXT_BUILD" ]; then
   kext_build AnathemaAMFI; AMFI_ROOT=net.summyt.anathema.amfi
   unset ANX_TRUST_CACHE
 else die "no kext compiler for AnathemaAMFI ($KEXT_HOW): the loader refuses a kext collection without it, so this stick would not start macOS"; fi
+# AnathemaSandbox (kext/AnathemaSandbox, bundle id com.apple.security.sandbox): 27.3 ships Sandbox.kext for arm64 only,
+# and Apple's x86_64 Quarantine.kext links against it. $S/ext_ana comes before the KDK in kcbuild's search path, so ours
+# is the one taken and the real Quarantine.kext loads from the KDK. xcp3 no longer registers a sandbox stand-in and
+# AnathemaAMFI no longer has the quarantine one, so without these two the system has neither policy.
+# SANDBOX_KEXT=prebuilt .kext dir, else built.
+SBX_ROOTS="com.apple.security.sandbox com.apple.security.quarantine"
+if [ -n "${SANDBOX_KEXT:-}" ]; then cp -R "$SANDBOX_KEXT" "$S/ext_ana/AnathemaSandbox.kext"
+elif [ -n "$KEXT_BUILD" ]; then log "AnathemaSandbox ($KEXT_BUILD build) + Apple's Quarantine.kext"; kext_build AnathemaSandbox
+else die "no AnathemaSandbox.kext: SANDBOX_KEXT=path to $KEXT_HOW"; fi
 # the platform driver: 27.3 has no x86 AppleACPIPlatform/APIC/RTC, ours replaces them (kext/AnathemaACPIPlatform, with
 # Intel's ACPICA under its BSD licence, see THIRD_PARTY.md). Without it the kernel panics "Unable to find driver for
 # this platform", so it is required: ACPI_KEXT=prebuilt .kext dir, else built.
@@ -367,6 +377,8 @@ fi
 # M27_WIFI_MT76=1 (with M27_WIFI) adds the MediaTek backend to whichever driver it is: MT7921 (14c3:7961, 0608 = AMD
 # RZ608) and MT7922 (14c3:7922, 0616 = AMD RZ616). Tested only on emulated cards too. MediaTek's firmware (2.2 MB) is
 # fetched and embedded the same way, and its licence is copied next to the stick.
+# M27_WIFI_RTW89=1 (with M27_WIFI) adds the Realtek backend: RTL8852CE (10ec:c852). Tested only on an emulated card too.
+# Realtek's firmware (2.7 MB) is fetched and embedded the same way; its licence and the driver's go next to the stick.
 [ "${M27_WIFI:-}" = 1 ] && M27_WIFI=intel   # as 70-stick.sh and the docs: 1 means intel
 case ${M27_WIFI:-} in
   "") ;;
@@ -396,6 +408,13 @@ case ${M27_WIFI:-} in
       cp "$MT76_FW_DIR/LICENCE.mediatek" "$S/LICENCE.mediatek"
       # two functions of the driver are MediaTek's under the Clear BSD licence: its notice goes with the binary too
       sed -n '2,/^ \*\/$/p' "$M27T/kext/AnathemaWiFi/src/mt76/mt76_clear.h" > "$S/NOTICE.mt76-BSD-3-Clause-Clear"
+    fi
+    if [ "${M27_WIFI_RTW89:-0}" = 1 ]; then
+      log "Realtek RTL8852CE firmware (linux-firmware, pinned)"
+      python3 -I "$M27T/drivers/wifi/fetch_firmware_rtw89.py" "$WORK/fw/rtw89" >&2 || die "Realtek firmware download failed"
+      export RTW89_FW_DIR=$WORK/fw/rtw89
+      cp "$RTW89_FW_DIR/LICENCE.rtlwifi_firmware.txt" "$S/LICENCE.rtlwifi_firmware.txt"
+      cp "$M27T/kext/AnathemaWiFi/src/rtw89/linux/LICENSE.BSD-3-Clause" "$S/LICENSE.rtw89-BSD-3-Clause"
     fi
     if [ "$M27_WIFI" = native ]; then
       log "AnxWiFi80211 ($KEXT_BUILD build)"; ANX_INTEL_SRC=$M27T/kext/AnathemaWiFi kext_build AnxWiFi80211
@@ -475,7 +494,7 @@ python3 "$REPO/tools/kcbuild.py" --kernel "$KDK273/Kernels/kernel" \
   --drop-lib com.apple.driver.AppleEFINVRAM --drop-lib com.apple.driver.AppleBusPowerController \
   --codeless com.apple.driver.AppleMobileFileIntegrity --base 0xffffff8002000000 --out "$S/xkc_raw.bin" \
   $(cat "$REPO/tools/kc-roots.txt") com.apple.iokit.IOSurface com.apple.iokit.IOAcceleratorFamily2 com.apple.AppleGPUWrangler \
-  com.apple.AppleGraphicsDeviceControl net.summyt.anathema.accel $USBMAP_ROOT $AMFI_ROOT com.apple.driver.AppleKeyStore $ACPI_ROOTS $NET_ROOTS $LAPTOP_ROOTS $FBMEM_ROOT >"$S/kcbuild.log" 2>&1 || { tail -20 "$S/kcbuild.log" >&2; die "kcbuild failed (log: $S/kcbuild.log)"; }
+  com.apple.AppleGraphicsDeviceControl net.summyt.anathema.accel $USBMAP_ROOT $AMFI_ROOT $SBX_ROOTS com.apple.driver.AppleKeyStore $ACPI_ROOTS $NET_ROOTS $LAPTOP_ROOTS $FBMEM_ROOT >"$S/kcbuild.log" 2>&1 || { tail -20 "$S/kcbuild.log" >&2; die "kcbuild failed (log: $S/kcbuild.log)"; }
 # a symbol of one of our own kexts that nothing defines is a call to address 0 at run time (seen: a C header without
 # extern "C" for a C++ caller), and kcbuild only lists it: stop here (Apple's AMFI entries are expected)
 need_resolved "$S/kcbuild.log" "'net\.summyt\." "unresolved symbols in our kexts"
@@ -501,6 +520,15 @@ PY
 # boot_data.rs amfi_pairing, the same text): a stick with one would never start macOS, so none is made
 grep -aqF "AnathemaAMFI: takes over the AMFI interface" "$S/xkc.bin" ||
   die "the kext collection has no AnathemaAMFI that takes over the AMFI interface: the loader would refuse this stick"
+# the same for the sandbox: xcp3.bin has no stand-in for it any more (boot_data.rs sandbox_pairing, the same text)
+grep -aqF 'AnathemaSandbox: policy "Sandbox"' "$S/xkc.bin" ||
+  die "the kext collection has no AnathemaSandbox: the loader would refuse this stick"
+grep -aqF 'Quarantine policy' "$S/xkc.bin" ||
+  die "the kext collection has no Quarantine.kext: the loader would refuse this stick"
+for k in com.apple.kext.AppleMatch com.apple.driver.AppleDiskImages2 com.apple.driver.DiskImages; do
+  # its own CFBundleIdentifier: as a library of another kext the name stands in a <key>
+  grep -aqF "<string>$k</string>" "$S/xkc.bin" || die "the kext collection has no $k"
+done
 
 # ---- 5. UEFI loader
 if [ -n "$LOADER" ]; then

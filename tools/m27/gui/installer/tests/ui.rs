@@ -36,6 +36,39 @@ fn to_disk_screen(st: &mut Stage) {
     st.wait("the disks", |s| s.disks_loaded).unwrap();
 }
 
+/// A PC with two Wi-Fi cards that need firmware: one page for each maker, no is an answer, back works, and the
+/// core gets the accepted licence only.
+#[test]
+fn firmware_licences_are_asked_one_by_one_and_may_be_declined() {
+    let mut st = stage("speed=900,firmware");
+    st.wait("the network", |s| s.net.ready()).unwrap();
+    assert!(st.click("Begin"));
+    st.wait("the hardware check", |s| s.hw.done).unwrap();
+    assert!(st.click("Next"));
+    st.wait("the licence", |s| matches!(s.licence, Licence::Ready { .. })).unwrap();
+    st.settle();
+    assert_eq!(st.app.snap.firmware.iter().map(|t| t.maker).collect::<Vec<_>>(), ["Intel", "Realtek"]);
+    assert!(st.click("Agree"));
+    assert_eq!((st.app.screen, st.app.terms_page), (Screen::Licence, 1));
+    assert!(st.app.agreed_firmware.is_empty(), "Apple's Agree is not Intel's");
+    assert!(st.click("Agree"));
+    assert_eq!((st.app.screen, st.app.terms_page), (Screen::Licence, 2));
+    assert!(st.click("Agree"));
+    assert_eq!(st.app.agreed_firmware.len(), 2);
+    assert_eq!(st.app.screen, Screen::Disk);
+    // back to Realtek's page, and this time no
+    assert!(st.click("Back"));
+    assert_eq!((st.app.screen, st.app.terms_page), (Screen::Licence, 2));
+    assert!(st.click("Go on without"));
+    let intel = st.app.snap.firmware[0].sha256.clone();
+    assert_eq!((st.app.screen, st.app.agreed_firmware.clone()), (Screen::Disk, vec![intel]));
+    st.wait("the disks", |s| s.disks_loaded).unwrap();
+    confirm_and_fill_account(&mut st);
+    st.wait("the end", |s| s.install.phase == Phase::Done).unwrap();
+    let log = log_text(&st);
+    assert!(log.contains("firmware: 1 accepted") && log.contains("firmware: downloaded"), "{log}");
+}
+
 /// "Install…" on the drive screen. Choosing a drive starts a look for other systems on it, and until that ends the
 /// button asks a different question, so a busy PC is waited for.
 fn press_install(st: &mut Stage) {
@@ -401,6 +434,47 @@ fn passwords_never_reach_logs_events_or_the_debug_port() {
     }
     // the misbehaving core did print the password three times: each was cut out
     assert!(everything.matches("[hidden]").count() >= 3, "the leak scenario did not run");
+}
+
+/// The log on the drive itself, the copy on the USB drive and the log on the screen: no name, no network, no serial number in
+/// any of them, and still of use. The core says the names on purpose here.
+#[test]
+fn names_networks_and_serial_numbers_are_in_no_log() {
+    for (k, (user, full)) in [("jörg", "Jörg \"Jo\" Müller-Lüdenscheidt"), ("test", "The Test"), ("ada", "Ada Lovelace")].into_iter().enumerate() {
+        let dir = std::env::temp_dir().join(format!("anathema-names-{}-{k}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut st = stage(&format!("net=wifi,speed=900,leak,logdir={}", dir.display()));
+        st.wait("the scan", |s| s.net.phase == NetPhase::Offline && !s.net.wifi.nets.is_empty()).unwrap();
+        let net = st.app.backend.state(|s| s.net.wifi.nets[2].clone());
+        st.app.backend.send(Cmd::WifiJoin(net.clone(), "correct horse".into()));
+        st.wait("the network", |s| s.net.ready()).unwrap();
+        to_disk_screen_from_welcome(&mut st);
+        let disk = st.app.backend.state(|s| s.disks.iter().find(|d| d.serial == "S4EVNX0M512345").cloned()).unwrap();
+        let licence_sha256 = st.app.backend.state(|s| match &s.licence { Licence::Ready { sha256, .. } => sha256.clone(), _ => panic!("no licence") });
+        st.app.backend.send(Cmd::InstallStart { disk, licence_sha256, firmware: Vec::new(), macos: None, place: Place::Whole });
+        st.app.backend.send(Cmd::InstallAccount(Account { user: user.into(), full_name: full.into(), password: PASSWORD.into(), ..Default::default() }));
+        st.wait("the end", |s| s.install.log_copy.is_some()).unwrap();
+        assert_eq!(st.app.backend.state(|s| s.install.phase), Phase::Done);
+        let read = |n: &str| std::fs::read_to_string(dir.join(n)).unwrap();
+        let (own, kernel) = (read("installer.log"), read("kernel.log"));
+        let copy = st.sim.saved_logs.lock().unwrap().last().unwrap().1.clone();
+        // "test" is also a word of our own, in lines from before anybody typed it
+        let since = |t: &str| t[t.find("--user [account name]").unwrap()..].to_string();
+        for (what, text) in [("drive", &since(&own)), ("kernel", &kernel), ("copy", &copy), ("screen", &since(&log_text(&st)))] {
+            for name in [user, full, "Müller", "Lüdenscheidt", "Lovelace", &net.ssid, "S4EVNX0M512345", "4C530001230512117483", PASSWORD] {
+                let found = text.split(|c: char| !c.is_alphanumeric()).any(|w| w == name) || (name.len() > 5 && text.contains(name));
+                assert!(!found, "{name:?} in the log ({what}):\n{}", text.lines().filter(|l| l.contains(name)).collect::<Vec<_>>().join("\n"));
+            }
+        }
+        for text in [&own, &kernel, &copy] {
+            assert!(text.starts_with(anathema_installer::private::HEADER));
+        }
+        for kept in ["--user [account name] --password-stdin", "/Users/[account name]/Library, 4096 bytes", "Samsung", "wifi: joining a network"] {
+            assert!(own.contains(kept) && copy.contains(kept), "{kept:?} is missing:\n{own}");
+        }
+        assert!(kernel.contains("Samsung [serial number], 500 GB"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
 
 fn to_disk_screen_from_welcome(st: &mut Stage) {
@@ -1114,6 +1188,26 @@ fn a_drive_without_enough_free_space_is_only_offered_as_a_whole_drive() {
 }
 
 #[test]
+fn a_free_space_just_too_small_is_said_with_both_sizes() {
+    let mut st = tall_stage("speed=900,tight");
+    to_disk_screen(&mut st);
+    assert!(st.click("500 GB Samsung drive"));
+    st.wait("the look for other systems", |s| !matches!(s.other, OtherSystem::Looking)).unwrap();
+    st.settle();
+    let d = st.app.chosen_disk().unwrap();
+    assert!(d.regions().is_empty(), "{:?}", d.regions());
+    assert!(d.short_of_room().is_some_and(|f| f > 104 * GIB && f < REGION_MIN), "{:?}", d.short_of_room());
+    let said = page(&st);
+    assert!(said.contains("The free space on this drive is 112 GB, but installing next to Windows needs 113 GB."), "{said}");
+    // a drive with no free space worth naming says nothing of it
+    let mut st = tall_stage("speed=900");
+    to_disk_screen(&mut st);
+    assert!(st.click("500 GB Samsung drive"));
+    st.settle();
+    assert!(!page(&st).contains("The free space on this drive"), "{}", page(&st));
+}
+
+#[test]
 fn an_unfinished_installation_can_be_erased_after_a_confirmation_and_nothing_else_is() {
     let mut st = tall_stage("speed=900,unfinished");
     to_disk_screen(&mut st);
@@ -1428,6 +1522,9 @@ fn the_version_is_shown_with_the_name_of_the_release() {
     let wanted = format!("beta 1, version {}", env!("CARGO_PKG_VERSION"));
     assert_eq!(v.version_words(), wanted);
     assert!(v.plain_line().starts_with(&format!("Anathema {wanted}, macOS ")), "{}", v.plain_line());
+    // a release named by its number would say it twice: "0.1.3, version 0.1.3"
+    let v = Versions { release: v.installer.clone(), ..v };
+    assert_eq!(v.version_words(), format!("version {}", v.installer));
 }
 
 /// "Shut down" after changing which system starts first must not say that nothing was changed.
@@ -1737,6 +1834,92 @@ fn page(st: &Stage) -> String {
 }
 
 const CUT: &str = "161 GB Western Digital drive";
+const ERASE_WHOLE: &str = "Erase the whole drive and use all of it. Everything on it is deleted.";
+
+/// Presses Return (or keypad Enter, the same key to the installer) twice with nothing in focus, then once more.
+fn press_return(st: &mut Stage) {
+    for _ in 0..3 {
+        st.key(Key::Enter, 1.0);
+        st.step_dt(vec![], 2.5);
+        st.settle();
+    }
+}
+
+fn nothing_erased(st: &Stage) {
+    assert_eq!(st.sim.erased.load(Ordering::SeqCst), 0);
+    assert_eq!(st.sim.unfinished_erased.load(Ordering::SeqCst), 0);
+    assert!(!matches!(st.app.dialog, Dialog::Erase(_)), "{:?}", st.app.dialog);
+    assert_eq!(st.app.screen, Screen::Disk);
+}
+
+#[test]
+fn after_a_cut_beside_another_system_no_key_and_no_default_button_erases() {
+    let mut st = cut_page("speed=900,cut=full", CUT);
+    assert!(!st.widget("Install…").unwrap().enabled, "erasing has not been chosen");
+    st.click("Install…");
+    assert_eq!(st.app.dialog, Dialog::None);
+    // Return is "Start over…", which asks with Cancel in focus
+    st.key(Key::Enter, 1.0);
+    st.settle();
+    assert!(matches!(st.app.dialog, Dialog::StartOver(_)), "{:?}", st.app.dialog);
+    press_return(&mut st);
+    nothing_erased(&st);
+    // ticked: the button can be pressed, and Return still does not go there
+    st.app.dialog = Dialog::None;
+    st.settle();
+    assert!(st.click(ERASE_WHOLE));
+    st.settle();
+    assert!(st.widget("Install…").unwrap().enabled);
+    // taken back
+    assert!(st.click(ERASE_WHOLE));
+    st.settle();
+    assert!(!st.widget("Install…").unwrap().enabled);
+    assert!(st.click(ERASE_WHOLE));
+    st.settle();
+    for key in [Key::Escape, Key::Space, Key::ArrowDown, Key::Enter] {
+        st.key(key, 1.0);
+        st.settle();
+        assert!(!matches!(st.app.dialog, Dialog::Erase(_)), "{key:?}");
+    }
+    // "Look again" forgets the tick
+    st.app.dialog = Dialog::None;
+    st.app.go(Screen::Disk);
+    st.settle();
+    assert!(st.click("Look again"));
+    st.settle();
+    st.settle();
+    assert!(!st.widget("Install…").unwrap().enabled);
+}
+
+#[test]
+fn after_a_cut_with_free_space_left_return_keeps_everything_and_erasing_is_a_second_choice() {
+    let mut st = cut_page("speed=900,cut=room", "500 GB Western Digital drive");
+    assert!(st.widget("Install…").unwrap().enabled, "beside: nothing is erased");
+    assert!(st.click(ERASE_WHOLE));
+    st.settle();
+    assert!(st.widget("Install…").unwrap().enabled);
+    st.app.dialog = Dialog::None;
+    st.app.go(Screen::Disk);
+    st.settle();
+    press_return(&mut st);
+    nothing_erased(&st);
+}
+
+/// The rule is for this kind of drive alone: everywhere else "Install…" is the default as before.
+#[test]
+fn on_every_other_kind_of_drive_install_stays_the_default() {
+    for (scenario, drive) in [("speed=900", "500 GB Samsung drive"), ("speed=900,room", "500 GB Samsung drive"), ("speed=900,tight", "500 GB Samsung drive"), ("speed=900,unfinished", "2 TB Western Digital drive"), ("speed=900,cut=twice", "500 GB Western Digital drive")] {
+        let mut st = cut_page(scenario, drive);
+        assert!(st.app.erase_is_a_trap().is_none(), "{scenario}");
+        assert!(st.widget("Install…").unwrap().enabled, "{scenario}");
+        st.app.dialog = Dialog::None;
+        st.app.go(Screen::Disk);
+        st.settle();
+        st.key(Key::Enter, 1.0);
+        st.settle();
+        assert!(matches!(st.app.dialog, Dialog::Erase(_) | Dialog::Beside(..) | Dialog::Which(_)), "{scenario}: {:?}", st.app.dialog);
+    }
+}
 
 #[test]
 fn after_a_cut_the_page_says_that_install_erases_the_drive_and_names_what_is_there() {
@@ -1778,6 +1961,8 @@ fn our_half_made_partitions_are_named_as_ours() {
 #[test]
 fn the_erase_question_after_a_cut_lists_what_it_listed_before() {
     let mut st = cut_page("speed=900,cut=full", CUT);
+    assert!(st.click(ERASE_WHOLE));
+    st.settle();
     assert!(st.click("Install…"));
     if matches!(st.app.dialog, Dialog::Which(_)) {
         assert!(st.click("Continue"));

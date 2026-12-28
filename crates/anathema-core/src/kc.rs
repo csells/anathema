@@ -5,6 +5,7 @@ use crate::build::Ctx;
 use crate::ev;
 use anathema_kc::link::{link, Config};
 use anathema_kc::macho::{x86_64_slice, Macho};
+use anathema_kc::parts;
 use anathema_media::kdk::extract::{extract, MARKER};
 use anathema_media::kdk::pin::{Kdk, KDK_27, KERNEL_PATH, KERNEL_SHA256};
 use anathema_media::{download, hash};
@@ -19,7 +20,7 @@ const XCP2: &[u8] = include_bytes!("../../anathema-setup/assets/xcp2.bin");
 const XCP3: &[u8] = include_bytes!("../../anathema-setup/assets/xcp3.bin");
 const XMARK: &[u8] = include_bytes!("../../../tools/m27/debian/xmark-273.bin");
 const KC_ROOTS: &str = include_str!("../../../tools/kc-roots.txt");
-const EXTRA_ROOTS: [&str; 8] = [
+const EXTRA_ROOTS: [&str; 10] = [
     "com.apple.iokit.IOSurface",
     "com.apple.iokit.IOAcceleratorFamily2",
     "com.apple.AppleGPUWrangler",
@@ -29,6 +30,11 @@ const EXTRA_ROOTS: [&str; 8] = [
     "net.summyt.anathema.acpi",
     // answers dyld's launch policy question; AMFI below is codeless, and without an answer dyld denies @rpath loads
     "net.summyt.anathema.amfi",
+    // ours (bundle id com.apple.security.sandbox, tools/m27/kext/AnathemaSandbox): 27.3 ships Sandbox.kext for arm64
+    // only, and Apple's x86_64 Quarantine.kext links against it. Both are AppleSecurityExtension kexts the kernel
+    // starts before any driver. Replaces the sandbox and quarantine stand-ins (xcp3, AnathemaAMFI)
+    "com.apple.security.sandbox",
+    "com.apple.security.quarantine",
     // the key bag: 27.3's x86_64 AppleKeyStore is the software keystore of a Mac without a Secure Enclave (data
     // protection classes, the keychain's class keys, unlock at login). It brings AppleCredentialManager, which
     // LocalAuthentication needs. Its entitlement question goes to AnathemaAMFI (`keystore_answered`)
@@ -50,6 +56,75 @@ fn keystore_answered(report: &[String]) -> Result<()> {
         );
     }
     Ok(())
+}
+
+/// What a collection must have, or macOS starts with something missing and nobody told: without Sandbox and Quarantine every
+/// permission question is refused and downloads aren't checked (nothing stands in for them any more), without the two disk
+/// image drivers no .dmg opens or can be made. (bundle id, what for)
+const MUST_BE_LINKED: [(&str, &str); 6] = [
+    ("net.summyt.anathema.amfi", "the rules for programs"),
+    ("com.apple.security.sandbox", "AnathemaSandbox, which Quarantine stands on"),
+    ("com.apple.kext.AppleMatch", "Quarantine links against it"),
+    ("com.apple.security.quarantine", "permission questions and downloads"),
+    ("com.apple.driver.AppleDiskImages2", "opening a .dmg"),
+    ("com.apple.driver.DiskImages", "opening and making a .dmg with hdiutil"),
+];
+
+/// Fails when one of [`MUST_BE_LINKED`] is not in the linked collection (`map`: "id address size path" a line), or when the
+/// sandbox in it is not ours from `ours`. For every collection: the installer's, an update's, one made again for a driver.
+fn nothing_missing(map: &str, ours: &Path) -> Result<()> {
+    let line = |id: &str| map.lines().map(|l| l.splitn(4, ' ').collect::<Vec<_>>()).find(|f| f.len() == 4 && f[0] == id && f[2] != "0x0");
+    let missing: Vec<String> = MUST_BE_LINKED.iter().filter(|(id, _)| line(id).is_none()).map(|(id, what)| format!("{id} ({what})")).collect();
+    ensure!(missing.is_empty(), "the kext collection lacks {}", missing.join(", "));
+    let sandbox = line("com.apple.security.sandbox").map(|f| f[3].to_string()).unwrap_or_default();
+    ensure!(Path::new(&sandbox).starts_with(ours), "the sandbox in the kext collection is not AnathemaSandbox: {sandbox}");
+    Ok(())
+}
+
+/// Where AnathemaAMFI's screen.cpp puts its own function into a copy of the shared framebuffer connection's table: IOUserClient::clientMemoryForType, counted from the first function.
+/// The same number as ANX_SHARED_MAP_SLOT in its screen.h.
+const SHARED_MAP_SLOT: u64 = 292;
+/// The words in front of the kexts in xkc.bin.
+const XKC_HEADER: u64 = 64;
+/// The copy's room (anx_table_copy in screen.h).
+const SHARED_TABLE_ROOM: u64 = 512;
+
+type Look<'a> = (&'a dyn Fn(&str) -> Option<u64>, &'a dyn Fn(u64) -> Option<u64>);
+
+/// Fails unless the function AnathemaAMFI replaces in its copy of the table is the one it means; nothing else would show it. For the kernel and for IOGraphicsFamily: a symbol's address, and the eight bytes at an address.
+fn screen_guard_fits(kernel: Look, graphics: Look) -> Result<()> {
+    let must = |what: &str, a: Option<u64>| a.with_context(|| format!("the screen's guard can't be checked: no {what}"));
+    let tables = [
+        (kernel, "__ZTV12IOUserClient", "__ZN12IOUserClient19clientMemoryForTypeEjPjPP18IOMemoryDescriptor"),
+        (graphics, "__ZTV29IOFramebufferSharedUserClient", "__ZN29IOFramebufferSharedUserClient19clientMemoryForTypeEjPjPP18IOMemoryDescriptor"),
+    ];
+    for ((syms, word), table, function) in tables {
+        // two words stand before the first function
+        let (first, f) = (must(table, syms(table))? + 16, must(function, syms(function))?);
+        let mut n = 0;
+        while n < SHARED_TABLE_ROOM && must("table entry", word(first + 8 * n))? != 0 {
+            n += 1;
+        }
+        ensure!(n < SHARED_TABLE_ROOM, "{table} has {SHARED_TABLE_ROOM} functions or more: AnathemaAMFI has no room for its copy");
+        let at: Vec<u64> = (0..n).filter(|i| word(first + 8 * i) == Some(f)).collect();
+        ensure!(at == [SHARED_MAP_SLOT], "{table}: clientMemoryForType is at {at:?} of {n}, AnathemaAMFI replaces {SHARED_MAP_SLOT}");
+    }
+    Ok(())
+}
+
+/// [`screen_guard_fits`] on a linked collection.
+fn screen_guarded(kernel: &[u8], linked: &anathema_kc::link::Output, base: u64) -> Result<()> {
+    let k = Macho::parse(kernel.to_vec())?;
+    let line = linked.map.lines().find(|l| l.starts_with("com.apple.iokit.IOGraphicsFamily ")).context("no IOGraphicsFamily in the collection")?;
+    let f: Vec<&str> = line.splitn(4, ' ').collect();
+    ensure!(f.len() == 4, "the linker's line for IOGraphicsFamily: {line}");
+    let load = u64::from_str_radix(f[1].trim_start_matches("0x"), 16)?;
+    let g = Macho::parse(x86_64_slice(&fs::read(f[3])?).context("IOGraphicsFamily has no x86_64 slice")?)?;
+    let word = |data: &[u8], at: usize| Some(u64::from_le_bytes(data.get(at..at.checked_add(8)?)?.try_into().ok()?));
+    screen_guard_fits(
+        (&|n| k.find_sym(n).ok()?, &|va| word(kernel, va_to_off(&k, va).ok()?)),
+        (&|n| Some(g.find_sym(n).ok()?? + load), &|va| word(&linked.xkc, (va.checked_sub(base)? + XKC_HEADER) as usize)),
+    )
 }
 const UNDEFER: [&str; 4] = [
     "com.apple.driver.usb.IOUSBHostHIDDevice",
@@ -379,7 +454,6 @@ fn overrides(k27: &Path, out: &Path, extra: &[&str], guarded: bool) -> Result<Ve
     Ok(list)
 }
 
-/// OUT gets xkernel and xkc.bin.
 /// `--test-vm`: what the engine's headless sticks add for a shell over the VirtIO console (M27_HEADLESS).
 pub const TEST_VM_ROOTS: [&str; 3] = ["com.apple.iokit.IOSerialFamily", "com.apple.driver.AppleVirtIO", "com.apple.driver.ApplePVPanic"];
 
@@ -413,13 +487,17 @@ pub fn try_once(a: &crate::Args) -> Result<()> {
         aot_glue: String::new(),
         test_vm: false,
         gpu: false,
+        // the person asked for the drivers of this set, often on another computer: all of them. A set without the Wi-Fi
+        // driver is refused for a system that has it (`fits`)
+        wifi: true,
     };
     fs::create_dir_all(&out)?;
     let held = out.join(crate::build::TRUST_CACHE);
     ensure!(!held.exists(), "{} exists already: use an empty folder for --out", held.display());
     fs::write(&held, list)?;
     let work = out.join("collection-work");
-    let made = build(&ctx, &work);
+    let parts_dir = out.join("parts");
+    let made = parts(&ctx, &parts_dir).and_then(|()| build(&ctx, &parts_dir, &work));
     fs::remove_file(&held)?;
     let new = made.and_then(|()| read(&work.join("xkc.bin")));
     let ok = new.and_then(|new| fits(&old, &new));
@@ -428,6 +506,10 @@ pub fn try_once(a: &crate::Args) -> Result<()> {
         fs::copy(work.join("xkc.bin"), &file)?;
     }
     let _ = fs::remove_dir_all(&work);
+    // `--with-parts`: OUT/parts stays, as an installation keeps it for its driver manager
+    if ok.is_err() || !a.flag("with-parts") {
+        let _ = fs::remove_dir_all(&parts_dir);
+    }
     ok?;
     ev::emit(serde_json::json!({"event": "collection", "path": file.display().to_string(), "sha256": hash::sha256(&fs::read(&file)?)}));
     Ok(())
@@ -461,10 +543,11 @@ fn installed_list(image: &[u8], xkc: &Path) -> Result<Vec<u8>> {
         .with_context(|| format!("{} has no list of system programs: that system is older than {} and needs a test kit made for it", xkc.display(), anathema_rootapply::FIRST_WITH_LIST))
 }
 
-pub fn build(ctx: &Ctx, out: &Path) -> Result<()> {
-    // without its list AnathemaAMFI marks nothing as a platform program: a kernel collection without one is not made,
-    // and that is known before the KDK is touched
-    let list = usable_trust_list(&ctx.out.join(crate::build::TRUST_CACHE)).context("AnathemaAMFI would go in without the trust cache")?;
+/// OUT gets parts.tgz and parts.json: the patched kernel and kexts of the collection, all but the volume's list of system
+/// programs. They are made before the volume, which takes them along (Library/Anathema/Drivers/parts): with them the
+/// installed system can add a driver by itself. They stay on this PC, they are mostly Apple's.
+pub fn parts(ctx: &Ctx, out: &Path) -> Result<()> {
+    let _ = fs::remove_dir_all(out);
     fs::create_dir_all(out)?;
     let k27 = kdk(&ctx.cache, &KDK_27)?;
     let kernel = fs::read(k27.join(KERNEL_PATH)).context("reading the kernel")?;
@@ -480,12 +563,12 @@ pub fn build(ctx: &Ctx, out: &Path) -> Result<()> {
     copy_dir(&ext(&k27), &ext27)?;
     ev::log(apfs_no_aks_wait(&ext27).map_err(|e| anyhow!(e))?);
     let accel = work.join("accel");
-    for k in ["AnathemaAccel.kext", "AnathemaACPIPlatform.kext", "AnathemaAMFI.kext"] {
+    // accel comes first in the search path, so AnathemaSandbox wins over the KDK's arm64-only Sandbox.kext
+    for k in ["AnathemaAccel.kext", "AnathemaACPIPlatform.kext", "AnathemaAMFI.kext", "AnathemaSandbox.kext"] {
         ensure!(ctx.assets.join(k).join("Contents/Info.plist").is_file(), "the assets lack the prebuilt {k} (build it with tools/m27/kext/*/build.sh on macOS)");
         copy_dir(&ctx.assets.join(k), &accel.join(k))?;
     }
-    put_trust_cache(&list, &accel.join("AnathemaAMFI.kext/Contents/MacOS/AnathemaAMFI"))?;
-    let have: Vec<(&str, &str)> = OPTIONAL_KEXTS.iter().copied().filter(|(k, _)| ctx.assets.join(k).join("Contents/Info.plist").is_file()).collect();
+    let have: Vec<(&str, &str)> = OPTIONAL_KEXTS.iter().copied().filter(|(k, id)| (ctx.wifi || *id != IO80211_DRIVER) && ctx.assets.join(k).join("Contents/Info.plist").is_file()).collect();
     realtek_notice(&ctx.assets)?;
     for (k, _) in &have {
         copy_dir(&ctx.assets.join(k), &accel.join(k))?;
@@ -530,7 +613,7 @@ pub fn build(ctx: &Ctx, out: &Path) -> Result<()> {
     let kernel_path = out.join("xkernel");
     let cfg = Config {
         kernel: kernel_path,
-        ext: vec![accel, ext27],
+        ext: vec![accel.clone(), ext27],
         overrides: ov,
         base: 0xffff_ff80_0200_0000,
         roots,
@@ -556,15 +639,35 @@ pub fn build(ctx: &Ctx, out: &Path) -> Result<()> {
         ..Default::default()
     };
     ev::log("linking the kernel collection");
-    let mut linked = link(&cfg).context("linking the kexts")?;
+    let (record, linked) = parts::pack(&cfg, out).context("linking the kexts")?;
     for l in &linked.report.lines {
         eprintln!("{l}");
     }
     keystore_answered(&linked.report.lines)?;
-    // IONDRV waits on a timestamp that never comes
-    let n = replace_all(&mut linked.xkc, &[0x48, 0xb8, 0x6c, 0x63, 0x65, 0x64, 0xaa, 0xaa, 0xaa, 0xaa], &[0x48, 0xb8, 0x6c, 0x63, 0x65, 0x64, 0, 0, 0, 0]);
-    ensure!(n == 2, "expected 2 IONDRV timing sites, found {n}");
-    fs::write(out.join("xkc.bin"), linked.xkc)?;
+    nothing_missing(&linked.map, &accel)?;
+    screen_guarded(&fs::read(&cfg.kernel)?, &linked, cfg.base)?;
+    let waits = linked.xkc.windows(parts::IONDRV_WAITS.len()).filter(|w| *w == parts::IONDRV_WAITS).count();
+    ensure!(waits == 2, "expected 2 IONDRV timing sites, found {waits}");
+    ev::log(format!("the parts of the kernel collection: {} kexts, {} bytes packed", record.kexts, out.join(parts::ARCHIVE).metadata()?.len()));
+    fs::remove_file(out.join("xkernel"))?;
+    fs::remove_dir_all(work)?;
+    Ok(())
+}
+
+/// OUT gets xkernel and xkc.bin, linked from the `made` parts: the very files the installed system keeps.
+pub fn build(ctx: &Ctx, made: &Path, out: &Path) -> Result<()> {
+    // without its list AnathemaAMFI marks nothing as a platform program: a kernel collection without one is not made
+    let list = usable_trust_list(&ctx.out.join(crate::build::TRUST_CACHE)).context("AnathemaAMFI would go in without the trust cache")?;
+    fs::create_dir_all(out)?;
+    let work = out.join("work");
+    let _ = fs::remove_dir_all(&work);
+    let record = parts::unpack(made, &work)?;
+    let cfg = parts::config(&work)?;
+    let xkc = parts::complete(link(&cfg).context("linking the kexts")?, &list)?;
+    ensure!(parts::bare(&xkc)? == record.collection, "the parts did not make the collection they are for");
+    ev::log("the kernel collection is linked from the parts, with the trust cache in AnathemaAMFI");
+    fs::copy(&cfg.kernel, out.join("xkernel"))?;
+    fs::write(out.join("xkc.bin"), xkc)?;
     fs::remove_dir_all(work)?;
     Ok(())
 }
@@ -583,15 +686,6 @@ fn usable_trust_list(list: &Path) -> Result<Vec<u8>> {
         .count();
     ensure!(marks > 0, "the trust cache lists no program that would be marked as part of the system");
     Ok(list)
-}
-
-/// The list (checked by [`usable_trust_list`]) goes into the copy of AnathemaAMFI that is linked.
-fn put_trust_cache(list: &[u8], kext: &Path) -> Result<()> {
-    let mut exe = fs::read(kext).with_context(|| format!("reading {}", kext.display()))?;
-    anathema_media::trustcache::embed(&mut exe, list)?;
-    fs::write(kext, exe)?;
-    ev::log("the trust cache is in AnathemaAMFI");
-    Ok(())
 }
 
 /// A second copy of the kext collection, where an update would leave the one it replaced, with the record the loader
@@ -725,6 +819,84 @@ mod tests {
         assert!(keystore_answered(&bad).is_err());
     }
 
+    /// Each of the kexts nothing stands in for any more: with one missing no collection is written
+    #[test]
+    fn a_collection_with_a_kext_missing_is_not_made() {
+        let line = |id: &str| format!("{id} 0xffffff8002000000 0x4000 /w/accel/{id}.kext/Contents/MacOS/x\n");
+        let map: String = ["com.apple.driver.DiskImagesX", "com.apple.kpi.bsd"].into_iter().chain(MUST_BE_LINKED.map(|(id, _)| id)).map(line).collect();
+        let ours = Path::new("/w/accel");
+        nothing_missing(&map, ours).unwrap();
+        for (id, _) in MUST_BE_LINKED {
+            let why = nothing_missing(&map.replace(&line(id), ""), ours).unwrap_err().to_string();
+            assert!(why.contains(&format!("lacks {id} (")), "{why}");
+        }
+        for id in ["com.apple.security.quarantine", "com.apple.driver.DiskImages"] {
+            assert!(KC_ROOTS.lines().any(|l| l.trim() == id) || EXTRA_ROOTS.contains(&id), "{id} is a root");
+        }
+        // Apple's own Sandbox.kext, should a KDK have one for x86 again
+        assert!(nothing_missing(&map, Path::new("/w/ext27")).unwrap_err().to_string().contains("not AnathemaSandbox"));
+    }
+
+    /// the kernel's table at 0x1000, the shared connection's at 0x9000, n functions each, clientMemoryForType in the slots given
+    fn guard_with(n: u64, kernel_slot: u64, shared_slot: u64) -> Result<()> {
+        let sym = |table: u64, function: u64| move |s: &str| Some(if s.starts_with("__ZTV") { table } else { function });
+        let word = |va: u64| {
+            let (table, function, slot) = if va < 0x9000 { (0x1000, 0xaaaa, kernel_slot) } else { (0x9000, 0xbbbb, shared_slot) };
+            let i = (va - table) / 8 - 2;
+            Some(if i >= n { 0 } else if i == slot { function } else { 0x10_0000 + i })
+        };
+        screen_guard_fits((&sym(0x1000, 0xaaaa), &word), (&sym(0x9000, 0xbbbb), &word))
+    }
+
+    #[test]
+    fn the_kext_and_the_build_mean_the_same_slot_and_room() {
+        let kext = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/m27/kext/AnathemaAMFI");
+        let (h, cpp) = (fs::read_to_string(format!("{kext}/screen.h")).unwrap(), fs::read_to_string(format!("{kext}/screen.cpp")).unwrap());
+        assert!(h.lines().any(|l| l == format!("#define ANX_SHARED_MAP_SLOT {SHARED_MAP_SLOT}")), "screen.h has another slot than {SHARED_MAP_SLOT}");
+        assert!(cpp.contains("u.w[0] == ANX_SHARED_MAP_SLOT * 8 + 1") && cpp.contains(&format!("anx_shared_table, {SHARED_TABLE_ROOM},")));
+    }
+
+    #[test]
+    fn a_table_that_the_screens_guard_does_not_fit_stops_the_build() {
+        guard_with(334, 292, 292).unwrap();
+        for (n, k, g) in [(334, 292, 291), (334, 292, 293), (334, 291, 292), (292, 292, 292), (512, 292, 292), (334, 292, 400)] {
+            assert!(guard_with(n, k, g).is_err(), "{n} functions, kernel {k}, shared {g}");
+        }
+        let missing = screen_guard_fits((&|_| None, &|_| None), (&|_| None, &|_| None)).unwrap_err().to_string();
+        assert!(missing.contains("__ZTV12IOUserClient"), "{missing}");
+    }
+
+    /// ANATHEMA_KDK=.../kdk/26C60: Apple's kernel and IOGraphicsFamily, linked; then the same collection with one entry of the table moved.
+    #[test]
+    #[ignore = "needs the KDK"]
+    fn the_screens_guard_fits_the_real_table() {
+        let kdk = PathBuf::from(std::env::var("ANATHEMA_KDK").expect("ANATHEMA_KDK"));
+        let kernel = x86_64_slice(&fs::read(kdk.join(KERNEL_PATH)).unwrap()).unwrap();
+        let path = std::env::temp_dir().join(format!("anathema-guard-{}", std::process::id()));
+        fs::write(&path, &kernel).unwrap();
+        let cfg = Config {
+            kernel: path.clone(),
+            ext: vec![kdk.join("System/Library/Extensions")],
+            base: 0xffff_ff80_0200_0000,
+            roots: vec!["com.apple.iokit.IOGraphicsFamily".into()],
+            ..Default::default()
+        };
+        let linked = link(&cfg);
+        fs::remove_file(&path).unwrap();
+        let mut linked = linked.unwrap();
+        screen_guarded(&kernel, &linked, cfg.base).unwrap();
+        let line = linked.map.lines().find(|l| l.starts_with("com.apple.iokit.IOGraphicsFamily ")).unwrap().to_string();
+        let f: Vec<&str> = line.splitn(4, ' ').collect();
+        let load = u64::from_str_radix(&f[1][2..], 16).unwrap();
+        let g = Macho::parse(x86_64_slice(&fs::read(f[3]).unwrap()).unwrap()).unwrap();
+        let at = (g.find_sym("__ZTV29IOFramebufferSharedUserClient").unwrap().unwrap() + load - cfg.base + XKC_HEADER) as usize + 8 * (2 + SHARED_MAP_SLOT as usize);
+        let (a, b) = linked.xkc[at - 8..at + 8].split_at_mut(8);
+        a.swap_with_slice(b);
+        let e = screen_guarded(&kernel, &linked, cfg.base).unwrap_err().to_string();
+        assert!(e.contains("clientMemoryForType is at [291]"), "{e}");
+        println!("real table: fits; moved by one: {e}");
+    }
+
     /// a kernel collection is not made with an AnathemaAMFI that would mark nothing: no list, a damaged one, or one
     /// with no program it would mark is an error, not a warning
     #[test]
@@ -745,7 +917,10 @@ mod tests {
             if let Some(e) = entries {
                 fs::write(&list, tc::encode(&[7; 16], e).unwrap()).unwrap();
             }
-            put_trust_cache(&usable_trust_list(&list)?, &kext)
+            let mut exe = fs::read(&kext)?;
+            tc::embed(&mut exe, &usable_trust_list(&list)?)?;
+            fs::write(&kext, exe)?;
+            Ok::<_, anyhow::Error>(())
         };
         assert!(put(None).is_err(), "no list");
         // the option takes a value: `--installed` is a switch of `check`, and a clash only showed on a real command line

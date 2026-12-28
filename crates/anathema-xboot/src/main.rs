@@ -27,7 +27,7 @@ mod uefi_app {
     use anathema_xboot::boot_data::{
         align_up, build_fake_system_table, finalize_boot_args_mmap, gop_framebuffer_base, init_boot_args, pages,
         efi_memory_map_len, prepare_efi_memory_map, ring_text, set_boot_args_video, tsc_ratio_from_delta, tsc_100ms_by_pm_timer, bus_for_lapic, write_amfi_standin,
-        amfi_pairing, write_amfi_trace, AMFI_TRACE_SIZE, AMFI_TRACE_ENTS_OFF,
+        amfi_pairing, sandbox_pairing, write_amfi_trace, AMFI_TRACE_SIZE, AMFI_TRACE_ENTS_OFF,
         with_vm_lock_timeout, without_serial_arg, write_identity_tables_and_gdt, write_runtime_stub, AMFI_GLOBAL_PA,
         DEFAULT_ARGS,
     };
@@ -53,12 +53,12 @@ mod uefi_app {
     };
     use core::fmt::Write;
     use anathema_xboot::patches::{
-        apply_dyn_patch_in_buf, apply_patch_in_buf, cpuid_family_model, intel_needs_cpuid_spoof, amd_topology, amd_topology_patches, AmdTopology, build_amd_cpuid_spoof_cave, patch_analytics_hub, patch_jmp_rel32, patch_pci_10bit_tags, patch_xhci_intx, intel_topology_is_uneven, uneven_intel_topology_patches, UNKNOWN_INTEL_SITES, patch_xhci_read64_split, patch_xhci_write64_split,
+        apply_dyn_patch_in_buf, apply_patch_in_buf, cpuid_family_model, patches_out_of_place, intel_needs_cpuid_spoof, intel_takes_msr_patches, intel_topology, tsc_leaf15_patch, IntelCpu, IntelTopology, amd_topology, amd_topology_patches, AmdTopology, build_amd_cpuid_spoof_cave, patch_analytics_hub, patch_jmp_rel32, patch_pci_10bit_tags, patch_xhci_intx, patch_xhci_read64_split, patch_xhci_write64_split,
         commpage_enter_blob_fits, loadkexts_blob_fits, patch_tsc_ratio_site,
         relocate_marker_cave_in_place, relocate_placeholder, COMMPAGE_ENTER_PLACEHOLDER,
         LOADKEXTS_PLACEHOLDER, MARKER_CAVE_MAX, qtn_wait_ms, write_qtn_mailbox, Patch, PatchOutcome, AMD_BACK_PA, AMD_CAVE_PA, AMD_PATCHES,
         AMD_SITE_PA, CP2_PA, DEBUG_BUF_BASE_PA, DEBUG_BUF_INIT_VA, LOG_AREA_LEN, LOG_AREA_MAGIC, LOG_HDR_LEN, LOG_AREA_PA, LOG_PANIC_LEN, LOG_RING_LEN, LOG_SERIAL_LEN, KPUTC_CAVE_PA, KPUTC_SITE_BYTES, KPUTC_SITE_PA, PE_KPUTC_PA, build_kputc_cave, kputc_site_patch, MSGBUF_PA, MSG_MAGIC, CPUID_FAMILY_PA, CPUID_MODEL_PA, CPUID_STEPPING_PA, CP_INIT_PA,
-        CP_PA, CP_TEXT_INIT_PA, EARLY_VM_PATCHES, FIXED_LOCATOR_PA, AMFI_STANDIN_PATCHES, CSR_INTERNAL_PATCHES, KEXTD_BUSY_PATCHES, LOAD_INIT_PA, LOG_PA,
+        CP_PA, CP_TEXT_INIT_PA, EARLY_NMI_PATCHES, EARLY_VM_PATCHES, FIXED_LOCATOR_PA, AMFI_STANDIN_PATCHES, CSR_INTERNAL_PATCHES, KEXTD_BUSY_PATCHES, KPRINTF_PATCHES, LOAD_INIT_PA, LOG_PA,
         MARKER_MAGIC, NOKEXT_PATCHES, PLATFORM_UUID_DONE_PA, TSC_RATIO_SITE_PA, vm_patches, VM_MAP_EXEC_PA, WORK_INTERVAL_PATCHES,
     };
     use core::arch::asm;
@@ -279,6 +279,26 @@ mod uefi_app {
             out.push((saved_table_name(t, n), t));
         }
         out
+    }
+
+    // cores and threads of the package from cpuid leaf 0xb; without it, leaf 1's count with one thread per core
+    fn read_intel_cpu(leaf1_eax: u32) -> IntelCpu {
+        use core::arch::x86_64::{__cpuid, __cpuid_count};
+        let max = __cpuid(0).eax;
+        let (mut per_core, mut threads) = (1, (__cpuid(1).ebx >> 16 & 0xff).max(1));
+        if max >= 0xb {
+            let (c, t) = (__cpuid_count(0xb, 0).ebx & 0xffff, __cpuid_count(0xb, 1).ebx & 0xffff);
+            if c != 0 && t >= c {
+                (per_core, threads) = (c, t);
+            }
+        }
+        IntelCpu {
+            leaf1_eax,
+            hybrid: max >= 7 && __cpuid_count(7, 0).edx & 1 << 15 != 0,
+            per_core,
+            threads,
+            listed: acpi_find(b"APIC").and_then(anathema_xboot::acpi::madt_enabled_cpus),
+        }
     }
 
     fn read_amd_topology() -> AmdTopology {
@@ -2292,7 +2312,22 @@ mod uefi_app {
         if !try_note.is_empty() {
             println!("{}", try_note.trim_end());
         }
-        let (trial_args, trial_kc) = (args_try.is_some(), kc_try.is_some());
+        // drivers somebody added: a collection of their own beside xkc.bin (added.rs). A test boot's file goes before them
+        let mut added = None;
+        if kc_try.is_none() {
+            let mut note = String::new();
+            with_volume(|v| {
+                added = anathema_xboot::added::choose(v, trustlist::can_replace, &mut note);
+                added.is_some()
+            });
+            if !note.is_empty() {
+                print!("{}", note);
+                com1(&note);
+                try_note.push_str(&note);
+            }
+        }
+        let added_trial = added.as_ref().is_some_and(|a| a.kind == anathema_xboot::added::Kind::Trial);
+        let (trial_args, trial_kc) = (args_try.is_some(), kc_try.is_some() || added_trial);
         let test_boot = trial_args || trial_kc;
         checkpoint!("kernel read: {} bytes; trial args: {}; trial kexts: {}", kernel_file.len(), trial_args, trial_kc);
         let args: String = match args_try.map(Ok).unwrap_or_else(|| fs.read(cstr16!("\\anathema\\xargs.txt"))) {
@@ -2327,6 +2362,7 @@ mod uefi_app {
         let (args, fwcfg_note) = fwcfg::with_scanout_arg(&args, &fwcfg_probe);
         println!("{}", fwcfg_note);
         let args = anathema_xboot::update::with_started_arg(&args, started_from());
+        let args = anathema_xboot::added::with_arg(&args, added.as_ref());
         // a graphics card that the firmware put above 4 GiB and that has no room below: macOS may leave it there
         let mut pci64_note = String::from("pci64: no MCFG, not checked");
         let mut too_large_card = false;
@@ -2364,15 +2400,12 @@ mod uefi_app {
             r.ebx == 0x6874_7541 && r.edx == 0x6974_6e65 && r.ecx == 0x444d_4163
         };
         let leaf1_eax = core::arch::x86_64::__cpuid(1).eax;
-        // an intel cpu the kernel's cpuid_set_cpufamily does not map (alder lake and newer). The install writes
-        // \anathema\xpatch-amd on every stick, but the amd set on an intel cpu breaks the kernel's cache topology
-        // (LLCDepth -1, cpu_topology_start faults), so here those files are ignored: such a cpu gets the haswell spoof,
-        // UNKNOWN_INTEL_SITES of the amd set and, if its cores differ, a flat topology.
+        // an intel cpu the kernel's cpuid_set_cpufamily does not map (tiger lake and newer) is spoofed to haswell and
+        // takes the same msr patches as the known ones
         let intel_unknown = !is_amd && intel_needs_cpuid_spoof(leaf1_eax);
-        let want_amd_patch = is_amd
-            || (!intel_unknown
-                && (fs.read(cstr16!("\\anathema\\xpatch-amd")).is_ok()
-                    || fs.read(cstr16!("\\anathema\\xpatch-spoof")).is_ok()));
+        let amd_set_asked = fs.read(cstr16!("\\anathema\\xpatch-amd")).is_ok()
+            || fs.read(cstr16!("\\anathema\\xpatch-spoof")).is_ok();
+        let want_amd_patch = is_amd || intel_takes_msr_patches(leaf1_eax, amd_set_asked);
         // core, thread and cache counts for the kernel; \\anathema\\xamdflat reports every thread as its own package
         let topo = if !is_amd {
             None
@@ -2393,10 +2426,18 @@ mod uefi_app {
                     })));
         // Build the vectors before ExitBootServices. The kernel patch loop
         // runs after the UEFI allocator is gone and must only borrow them.
-        let topo_patches = if intel_uneven {
-            uneven_intel_topology_patches()
-        } else {
-            topo.as_ref().map(amd_topology_patches).unwrap_or_default()
+        let mut dyn_patches = match topo.as_ref() {
+            Some(t) => amd_topology_patches(t),
+            None if !intel_unknown => Vec::new(),
+            None => {
+                let cpu = read_intel_cpu(leaf1_eax);
+                let t = intel_topology(&cpu);
+                println!("intel cpu: {} threads, {} on this core, hybrid={}, {:?} in the MADT: topology {:?}", cpu.threads, cpu.per_core, cpu.hybrid, cpu.listed, t);
+                match t {
+                    IntelTopology::Kernel => Vec::new(),
+                    IntelTopology::Flat => amd_topology_patches(&AmdTopology::FLAT),
+                }
+            }
         };
         if let Some(t) = topo {
             println!(
@@ -2424,6 +2465,14 @@ mod uefi_app {
         // some firmware stalls for too long (0.2 % on a Lenovo 83JN), and macOS's clock would be slow by as much
         let tsc_100ms = tsc_100ms_by_pm_timer(t_tsc1 - t_tsc0, pm0, pm1).unwrap_or(t_tsc1 - t_tsc0);
         println!("tsc: {} ticks in 100 ms, {} in the firmware's", tsc_100ms, t_tsc1 - t_tsc0);
+        if !is_amd {
+            let max = core::arch::x86_64::__cpuid(0).eax;
+            let l15 = core::arch::x86_64::__cpuid_count(0x15, 0);
+            if let Some(p) = tsc_leaf15_patch(leaf1_eax, max, l15.eax, l15.ebx, tsc_100ms * 10) {
+                println!("tsc: cpuid leaf 0x15 is empty (highest leaf {:#x}), the kernel gets the measured speed", max);
+                dyn_patches.push(p);
+            }
+        }
         let tsc_ratio: u32 = if want_tsc_patch || want_amd_patch || true {
             let r = tsc_ratio_from_delta(tsc_100ms);
             println!("tsc: about {} MHz, ratio {}", tsc_100ms / 100_000, r);
@@ -2445,11 +2494,12 @@ mod uefi_app {
         let kc_name = uefi::CString16::try_from(option_env!("XBOOT_KC_FILE").unwrap_or("\\anathema\\xkc.bin"))
             .unwrap_or_else(|_| uefi::CString16::try_from("\\anathema\\xkc.bin").unwrap());
         let kc_path: &uefi::CStr16 = &kc_name;
-        let mut kext_blob: Vec<u8> = kc_try.or_else(|| fs.read(kc_path).ok()).unwrap_or_default();
+        let added_used = added.is_some();
+        let mut kext_blob: Vec<u8> = kc_try.or(added.map(|a| a.data)).or_else(|| fs.read(kc_path).ok()).unwrap_or_default();
         // an install's own list of system programs, whole: without it macOS would hang at the login window
         let without_list = args.split_whitespace().any(|a| a == trustlist::NO_LIST_ARG);
         let mut trust_list = trustlist::check(&kext_blob, without_list);
-        if trust_list.is_err() && !trial_kc {
+        if trust_list.is_err() && !trial_kc && !added_used {
             // one more read, should only the first have gone wrong
             if let Ok(again) = fs.read(kc_path) {
                 let second = trustlist::check(&again, without_list);
@@ -2540,6 +2590,15 @@ mod uefi_app {
         com1("\n");
         let qtn_wait = qtn_wait_ms(&kext_blob, &args);
         println!("launchd waits up to {} ms for AnathemaAMFI's policies", qtn_wait);
+        match sandbox_pairing(&kext_blob, have_kext, &cp3_blob) {
+            Ok(why) => {
+                println!("sandbox policy: {}", why);
+                com1("anathema-xboot: sandbox policy: ");
+                com1(why);
+                com1("\n");
+            }
+            Err(why) => return fail(&stops::MISMATCH, why),
+        }
         // diagnostic: log every call the kernel makes through the AMFI interface (tools/amfi_trace.c); no answer changes
         let amfi_trace = args.split_whitespace().any(|a| a == "anx_amfi_trace=1");
         let kern = match parse_kernel(&kernel_file) {
@@ -3442,6 +3501,11 @@ mod uefi_app {
                 "no amd patches, xnu's own pat_init makes PA6 write-combining anyway"
             });
         }
+        // these two decide whether a pc without a serial port starts at all, so they are not only reported on that port
+        for p in patches_out_of_place(&[EARLY_NMI_PATCHES, KPRINTF_PATCHES], file_bytes) {
+            println!("this kernel is not the one the loader knows, left out: {}", p.why);
+            let _ = writeln!(hw, "patch does not fit this kernel: {}", p.why);
+        }
         let blog = alloc::format!(
             "anathema-xboot boot log\nprevious boot trail: {}\nprevious kernel log: {} bytes\ncommand line: {}\n{}\n{}\npatches left out: {}\nkernel entry {:#x}\nstops (pa, J/R/P/A): {:x?} stage L{}\n{}leaving boot services next\n",
             prev_trail, prev_log.len(), args, fb_note, alloc::format!("{}\nkext collection: {}\n{}", dp_note, kc_name, igpu_note), skip_text.trim(), kern.entry_pa, stops, stop_stage, hw
@@ -3582,7 +3646,22 @@ mod uefi_app {
                 }
                 None => com1("anathema-xboot: no misaligned sse handler in the kext collection, user_trap not hooked\n"),
             }
-            for pt in &topo_patches {
+            for d in anathema_xboot::zerodiv::GUARDED_DIVS {
+                if skip_vas[..skip_n].contains(&d.site_va()) {
+                    com1("anathema-xboot: patch left out (xskip): ");
+                } else {
+                    let site = core::slice::from_raw_parts_mut(d.site as *mut u8, d.expect.len());
+                    let room = core::slice::from_raw_parts_mut(d.cave as *mut u8, d.code.len());
+                    com1(if d.install(site, room) {
+                        "anathema-xboot: patched "
+                    } else {
+                        "anathema-xboot: patch skipped (bytes differ): "
+                    });
+                }
+                com1(d.why);
+                com1("\n");
+            }
+            for pt in &dyn_patches {
                 let dst = core::slice::from_raw_parts_mut((pt.va - KBASE) as *mut u8, pt.expect.len());
                 match apply_dyn_patch_in_buf(dst, pt.va, pt) {
                     PatchOutcome::Applied => com1("anathema-xboot: patched "),
@@ -3595,12 +3674,14 @@ mod uefi_app {
             // NECP_PATCHES is left out: its address is from the 27.2 kernel, and a 4-byte expect could match by
             // chance on 27.3. Re-add it with a 27.3 address once someone finds the 27.3 site.
             // the amd list stays last: the loop below finds it with lists.last()
-            let lists: [&[Patch]; 8] = [
+            let lists: [&[Patch]; 10] = [
                 EARLY_VM_PATCHES,
+                EARLY_NMI_PATCHES,
                 AMFI_STANDIN_PATCHES,
                 if want_csr_internal { CSR_INTERNAL_PATCHES } else { empty },
                 KEXTD_BUSY_PATCHES,
                 WORK_INTERVAL_PATCHES,
+                KPRINTF_PATCHES,
                 vm_patches(hypervisor),
                 if have_kext { empty } else { NOKEXT_PATCHES },
                 if want_amd_patch || intel_unknown { AMD_PATCHES } else { empty },

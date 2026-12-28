@@ -29,6 +29,12 @@ say "== dyld caches (11 patches, 4 KiB signatures, made on the host)"
 	/bin/chmod 755 "$f" && /usr/sbin/chown root:wheel "$f" && /bin/mv -f "$f" "$d" && say "installed ${d#$MP/} ($(/usr/bin/stat -f %z "$d") B)"
 done
 
+say "== OpenCL's CPU engine for Mac Catalyst programs"
+# With opencl273 in the caches Core Image had no renderer left in them without Metal, and Maps ended (../../clcat).
+CLCAT=$MP/System/iOSSupport/System/Library/Frameworks/OpenCL.framework
+inst $W/libxldcpuengine.dylib $CLCAT/Libraries/libxldcpuengine.dylib 755 0:0
+/bin/chmod 755 $CLCAT $CLCAT/Libraries
+
 say "== inst.sh: no Bluetooth controller in QEMU (bluetoothd hangs the session)"
 off $LD/com.apple.bluetoothd.plist
 # With nobody behind its name, ContextStoreAgent and sharingd look it up thousands of times a second, for good. The stub
@@ -153,12 +159,14 @@ say "== fix56: no .AppleSetupDone, no /System/Installation (WindowServer lets wi
 /bin/rmdir $MP/System/Installation 2>/dev/null && say "removed System/Installation"
 [ -e $MP/var/db/.AppleSetupDone ] && /bin/rm -f $MP/var/db/.AppleSetupDone && say "removed .AppleSetupDone"
 
-# without it the software renderer crashes in prepare_layers_roi; the other switches only forced full redraws (#314)
-say "== fix65: WindowServer QuartzCore switch"
+# without the first the software renderer crashes in prepare_layers_roi; the other switches only forced full redraws
+# (#314). Without the second screen sharing ended the session
+say "== fix65: WindowServer QuartzCore switches"
 P=$LD/com.apple.WindowServer.plist
 /usr/libexec/PlistBuddy -c "Delete :EnvironmentVariables" $P 2>/dev/null
 /usr/libexec/PlistBuddy -c "Add :EnvironmentVariables dict" $P
 /usr/libexec/PlistBuddy -c "Add :EnvironmentVariables:CA_DISABLE_OCCLUSION_CULLING string 1" $P
+/usr/libexec/PlistBuddy -c "Add :EnvironmentVariables:CA_DISABLE_WINDOW_FLATTENING string 1" $P
 
 say "== fix67: Installer Progress off"
 off $LD/com.apple.InstallerProgress.plist
@@ -390,17 +398,11 @@ KSA=$MP/System/Library/CoreServices/KeyboardSetupAssistant.app
 [ -d "$KSA" ] && /bin/mv "$KSA" "$KSA.disabled-by-anathema"   # same name as usb/fix-usb/pay/apply.sh
 say "KeyboardSetupAssistant: $(/bin/ls -d "$MP"/System/Library/CoreServices/KeyboardSetupAssistant.app* 2>/dev/null)"
 
-say "== fix273sa: siriactionsd off for every account"
-# siriactionsd (Shortcuts) checks that its sandbox took effect and exits 1 when it didn't, which is always here
-# (sandbox_init is a no-op). launchd keeps respawning it, and ControlCenter's main thread blocks in a synchronous
-# VoiceShortcutClient call (menuBarWorkflows) while building its main menu, so it never places the clock or the
-# Control Center item. Without the job the lookup fails at once and ControlCenter carries on. Shortcuts can't run
-# anyway. The job file is moved instead of disabled in disabled.501.plist, which covers the first account only:
-# ControlCenter asks at each account's first login, so every further account had no clock.
-off $LA/com.apple.siriactionsd.plist
+# fix273sa is gone: siriactionsd (Shortcuts) exits unless its sandbox works, and AnathemaSandbox enforces its profile.
+# Off, it left ControlCenter's controls without the VoiceShortcuts service (they crashed at every login).
 # fix273dd: Tahoe stand-ins that call Swift/ObjC API 27.3 removed (weak imports bound to NULL, removed selectors) and
 # crash-loop from login on. None can work here anyway: they need an Apple Account, push or iCloud (Messages, FaceTime,
-# Find My), or only follow up on software updates, which are blocked. Off for every account, like siriactionsd, clients
+# Find My), or only follow up on software updates, which are blocked. Off for every account (moved, not disabled per user), clients
 # get a failed lookup instead.
 # sirittsd (Siri voices; none are installed, and say doesn't use it) misses 17 Swift imports and 14 XPC handlers.
 # AirPlayUIAgent too: its only missing import (FigVirtualDisplayServerCGVDStart) has no same-signature 27.3 twin we

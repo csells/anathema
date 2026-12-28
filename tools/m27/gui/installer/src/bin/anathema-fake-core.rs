@@ -9,8 +9,9 @@
 //!   FAKE_CORE_FAIL=aot   stop with an error when this step starts (catalog, download, extract, aot, ...)
 //!   FAKE_CORE_PC=weak    the hardware check of a PC that cannot run macOS 27
 //!   FAKE_CORE_PC=newcpu  the sample PC with an Intel processor the macOS kernel does not know
-//!   FAKE_CORE_LEAK=1     print the account password in the log, as a misbehaving core might
+//!   FAKE_CORE_LEAK=1     print the account password and the names in the log, as a misbehaving core might
 
+use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
 use std::time::{Duration, Instant};
 
@@ -210,6 +211,20 @@ fn main() {
             }
             replay(FETCH, speed, fail_at);
         }
+        // as the real core: each licence with its text, exit 3 while one of them isn't accepted
+        Some("firmware") => {
+            let cards = if std::env::var_os("FAKE_CORE_FIRMWARE").is_some() { &[("8086:2723", 1_368_100u64), ("10ec:c852", 2_719_574)][..] } else { &[] };
+            let accepted: Vec<&str> = opt(&args, "--accept-licence").map(|v| v.split(',').collect()).unwrap_or_default();
+            let mut left = 0;
+            for (card, bytes) in cards {
+                let text = format!("The made-up firmware licence for {card}.\nIt has a second line.");
+                let sha: String = Sha256::digest(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
+                left += !accepted.contains(&sha.as_str()) as u32;
+                emit(&serde_json::json!({"event": "firmware-licence", "name": card, "sha256": sha, "text": text, "files": [], "bytes": bytes, "cards": [card]}).to_string());
+            }
+            emit(&serde_json::json!({"event": "log", "level": "info", "text": format!("firmware: {} accepted", accepted.len())}).to_string());
+            std::process::exit(if left > 0 { 3 } else { 0 });
+        }
         Some("build") => {
             let mut password = String::new();
             if args.iter().any(|a| a == "--password-stdin") {
@@ -224,6 +239,9 @@ fn main() {
                 emit(&serde_json::json!({"event": "log", "level": "info", "text": format!("account password is {}", password.trim())}).to_string());
                 println!("plain text with the password {} in it", password.trim());
                 eprintln!("stderr with the password {} in it", password.trim());
+                let (user, full) = (opt(&args, "--user").unwrap_or(""), opt(&args, "--full-name").unwrap_or(""));
+                println!("the account {user} ({full}): /Users/{user}/Library, 4096 bytes");
+                emit(&serde_json::json!({"event": "log", "level": "info", "text": format!("home of {full:?} is /Users/{user}")}).to_string());
             }
             // as the real core: Cranelift unless told otherwise, and it says which before any work
             let backend = opt(&args, "--aot-backend").unwrap_or("cranelift");

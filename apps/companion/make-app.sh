@@ -6,6 +6,7 @@
 #   OUT=DIR         where Anathema.app goes (default: build)
 #   STAGE=DIR       optional folder with core.version, assets.version, loader.version (one line each) for bundle.json
 #   HELPER_BIN=FILE the root update helper (default: ../../target/aarch64-apple-darwin/release/anathema-update-helper)
+#   DRIVER_BIN=FILE the driver manager (default: anathema-driver beside the helper)
 #   --no-helper     skip the helper, for working on the UI only: installing updates then cannot work
 # On a PC the app arrives translated to x86_64 by m27aot (see docs/companion-app.md), so only arm64 is built here.
 set -euo pipefail
@@ -19,6 +20,11 @@ for arg in "$@"; do
   esac
 done
 HELPER_BIN="${HELPER_BIN:-../../target/aarch64-apple-darwin/release/anathema-update-helper}"
+DRIVER_BIN="${DRIVER_BIN:-$(dirname "$HELPER_BIN")/anathema-driver}"
+if [ "$WITH_HELPER" = 1 ] && [ ! -f "$DRIVER_BIN" ]; then
+  echo "the driver manager is missing: $DRIVER_BIN (cargo build --release --target aarch64-apple-darwin -p anathema-driver)" >&2
+  exit 1
+fi
 if [ "$WITH_HELPER" = 1 ] && [ ! -f "$HELPER_BIN" ]; then
   echo "the update helper is missing: $HELPER_BIN" >&2
   echo "build it with: cargo build --release --target aarch64-apple-darwin -p anathema-update  (or set HELPER_BIN, or pass --no-helper for UI work)" >&2
@@ -31,13 +37,16 @@ STAGE="${STAGE:-stage}"
 VERSION="${VERSION:-$(sed -n 's/^pub const SYSTEM_VERSION: &str = "\(.*\)";$/\1/p' ../../crates/anathema-rootapply/src/lib.rs)}"
 [ -n "$VERSION" ] || { echo "no SYSTEM_VERSION in anathema-rootapply" >&2; exit 1; }
 
-xcodebuild -project Anathema.xcodeproj -scheme Anathema -configuration Release \
+# Not "Anathema": the installer's package, which the engine depends on, has a program of that name, and on GitHub's Mac
+# xcodebuild built something without an app in it ("BUILD SUCCEEDED", no Anathema.app).
+xcodebuild -project Anathema.xcodeproj -scheme Companion -configuration Release \
   -destination 'generic/platform=macOS' ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
   MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$VERSION" \
   -derivedDataPath "$SCRATCH" build | tail -n 3
 
 BUILT="$SCRATCH/Build/Products/Release/Anathema.app"
 APP="$OUT/Anathema.app"
+[ -d "$BUILT" ] || { echo "xcodebuild made no $BUILT" >&2; exit 1; }
 rm -rf "$APP"
 mkdir -p "$OUT"
 cp -R "$BUILT" "$APP"
@@ -46,6 +55,8 @@ cp -R "$BUILT" "$APP"
 if [ "$WITH_HELPER" = 1 ]; then
   cp "$HELPER_BIN" "$APP/Contents/MacOS/anathema-update-helper"
   chmod 755 "$APP/Contents/MacOS/anathema-update-helper"
+  cp "$DRIVER_BIN" "$APP/Contents/MacOS/anathema-driver"
+  chmod 755 "$APP/Contents/MacOS/anathema-driver"
   mkdir -p "$APP/Contents/Library/LaunchDaemons"
   cp LaunchDaemons/net.summyt.anathema.updater.plist "$APP/Contents/Library/LaunchDaemons/"
 fi
@@ -56,14 +67,12 @@ printf '{"installer":"%s","core":"%s","assets":"%s","loader":"%s"}\n' \
   "$VERSION" "$(read_version core.version)" "$(read_version assets.version)" "$(read_version loader.version)" \
   > "$APP/Contents/Resources/bundle.json"
 
-# The icon: the mark from the shared art, drawn by the installer app's script, so there is one source.
-ICONSET="$SCRATCH/AppIcon.iconset"
-rm -rf "$ICONSET"
-python3 ../../installers/macos/make-icon.py "$ICONSET"
-iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
+# The licences: ours, and those of what is built into the helper and the driver manager.
+cp ../../LICENSE "$APP/Contents/Resources/LICENSE.txt"
+cp ../../THIRD_PARTY_CRATES.txt "$APP/Contents/Resources/THIRD_PARTY.txt"
 
 # Ad hoc signature: enough to run locally. Release signing comes later.
-if [ "$WITH_HELPER" = 1 ]; then codesign --force --sign - "$APP/Contents/MacOS/anathema-update-helper"; fi
+if [ "$WITH_HELPER" = 1 ]; then codesign --force --sign - "$APP/Contents/MacOS/anathema-update-helper" "$APP/Contents/MacOS/anathema-driver"; fi
 codesign --force --sign - "$APP"
 codesign --verify --verbose=1 "$APP"
 

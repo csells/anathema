@@ -3,11 +3,11 @@ use anathema_xboot::acpi::{
 };
 use anathema_xboot::macho::KBASE;
 use anathema_xboot::patches::{
-    apply_patch_in_buf, build_amd_cpuid_spoof_cave, cpuid_family_model, intel_needs_cpuid_spoof, intel_topology_is_uneven, uneven_intel_topology_patches, UNKNOWN_INTEL_SITES, commpage_enter_blob_fits, loadkexts_blob_fits,
+    apply_patch_in_buf, build_amd_cpuid_spoof_cave, cpuid_family_model, intel_needs_cpuid_spoof, intel_takes_msr_patches, intel_topology, patches_out_of_place, tsc_leaf15_patch, IntelCpu, IntelTopology, commpage_enter_blob_fits, loadkexts_blob_fits,
     patch_analytics_hub, patch_jmp_rel32, patch_pci_10bit_tags, patch_tsc_ratio_site, patch_xhci_intx, patch_xhci_read64_split, patch_xhci_write64_split, prepare_commpage_enter_blob,
     prepare_loadkexts_blob, relocate_marker_cave, relocate_marker_cave_in_place, relocate_placeholder, Patch,
     PatchOutcome, AMD_PATCHES, AMFI_STANDIN_PATCHES, COMMPAGE_ENTER_PLACEHOLDER, CSR_INTERNAL_PATCHES,
-    EARLY_VM_PATCHES, KEXTD_BUSY_PATCHES, LOADKEXTS_PLACEHOLDER, LOG_PA, MARKER_CAVE_MAX, NOKEXT_PATCHES,
+    EARLY_NMI_PATCHES, EARLY_VM_PATCHES, KEXTD_BUSY_PATCHES, KPRINTF_PATCHES, LOADKEXTS_PLACEHOLDER, LOG_PA, MARKER_CAVE_MAX, NOKEXT_PATCHES,
     qtn_wait_ms, write_qtn_mailbox, QTN_SIGNAL_TEXT, vm_patches, LOCK_PANIC_TIMEOUT, LOCK_PANIC_TIMEOUT_PA, VM_LOCK_PANIC_PATCHES, VM_TIMEOUT_SHIFT, WORK_INTERVAL_PATCHES,
 };
 
@@ -112,8 +112,10 @@ fn static_patch_tables_are_consistent_and_non_overlapping() {
         ("AMD_PATCHES", AMD_PATCHES),
         ("NOKEXT_PATCHES", NOKEXT_PATCHES),
         ("EARLY_VM_PATCHES", EARLY_VM_PATCHES),
+        ("EARLY_NMI_PATCHES", EARLY_NMI_PATCHES),
         ("KEXTD_BUSY_PATCHES", KEXTD_BUSY_PATCHES),
         ("WORK_INTERVAL_PATCHES", WORK_INTERVAL_PATCHES),
+        ("KPRINTF_PATCHES", KPRINTF_PATCHES),
         ("CSR_INTERNAL_PATCHES", CSR_INTERNAL_PATCHES),
         ("VM_LOCK_PANIC_PATCHES", VM_LOCK_PANIC_PATCHES),
     ] {
@@ -145,6 +147,13 @@ fn static_patch_tables_are_consistent_and_non_overlapping() {
             );
         }
     }
+}
+
+/// main.rs applies the amd patches that name msr or xcpm on intel cpus too, where the lpss uart can be real
+#[test]
+fn intel_keeps_its_lpss_uart() {
+    let p = AMD_PATCHES.iter().find(|p| p.va == KBASE + 0xab_feaa).unwrap();
+    assert!(!p.why.contains("msr") && !p.why.contains("xcpm"), "{}", p.why);
 }
 
 #[test]
@@ -343,14 +352,13 @@ fn relocates_stub_blobs_amd_cpuid_cave_and_markers() {
     let xcp3_real = include_bytes!("../../anathema-setup/assets/xcp3.bin");
     assert!(commpage_enter_blob_fits(xcp2_real.len(), 1));
     assert!(loadkexts_blob_fits(xcp3_real.len(), 1));
-    // xcp3 names its table base in two places (policy registration, finding the process table); one left
-    // unrelocated would write through 0xaabbccddeeff1122
+    // xcp3 no longer carries the sandbox stand-in (AnathemaSandbox replaced it), so it names no table base: the
+    // loader's relocation finds nothing to change
     let ph = LOADKEXTS_PLACEHOLDER.to_le_bytes();
-    assert_eq!(xcp3_real.windows(8).filter(|w| *w == ph).count(), 2);
+    assert_eq!(xcp3_real.windows(8).filter(|w| *w == ph).count(), 0);
     let mut real = xcp3_real.to_vec();
     relocate_placeholder(&mut real, LOADKEXTS_PLACEHOLDER, KBASE + 0x207_e000);
-    assert!(!real.windows(8).any(|w| w == ph));
-    assert_eq!(real.windows(8).filter(|w| *w == (KBASE + 0x207_e000).to_le_bytes()).count(), 2);
+    assert_eq!(&real[..], &xcp3_real[..]);
 
     // launchd waits for AnathemaAMFI's policies only if the collection's kext says when they are in
     let mut kc = vec![0u8; 0x400];
@@ -360,9 +368,12 @@ fn relocates_stub_blobs_amd_cpuid_cave_and_markers() {
         assert_eq!(qtn_wait_ms(&kc, args), ms, "{args}");
     }
     // the same text, offset and magic on the other two sides
-    let kext = kext("AnathemaAMFI/quarantine.c");
-    assert!(kext.contains(core::str::from_utf8(QTN_SIGNAL_TEXT).unwrap()) && kext.contains("\"ANXQTNMB\"") && kext.contains("#define ANX_NOTE_OFF 0xff0"), "the pinned drivers (tools/m27/kext) do not match the loader: quarantine.c and the loader's mailbox");
-    assert!(include_str!("../../../tools/xcp/loadkexts.c").contains("#define QTN_MAILBOX 0x1880"));
+    let kext = kext("AnathemaAMFI/launchd_wait.c");
+    assert!(kext.contains(core::str::from_utf8(QTN_SIGNAL_TEXT).unwrap()) && kext.contains("\"ANXQTNMB\"") && kext.contains("#define ANX_NOTE_OFF 0xff0"), "the pinned drivers (tools/m27/kext) do not match the loader: launchd_wait.c and the loader's mailbox");
+    let stub = include_str!("../../../tools/xcp/loadkexts.c");
+    assert!(stub.contains("#define NOTE_OFF 0xff0") && stub.contains(&format!("#define NOTE_MAGIC {:#x}ul", u64::from_le_bytes(*b"ANXQTNMB"))));
+    // the shipped stub looks for the note
+    assert!(xcp3_real.windows(8).any(|w| w == b"ANXQTNMB"));
     let (mut tables, mut page) = (vec![0u8; 0x2000], vec![0u8; 0x1000]);
     write_qtn_mailbox(&mut tables, KBASE + 0x207_e000, &mut page, 30_000);
     assert_eq!(tables[0x1880..0x1884], 30_000i32.to_le_bytes());
@@ -397,20 +408,6 @@ fn relocates_stub_blobs_amd_cpuid_cave_and_markers() {
     assert!(!intel_needs_cpuid_spoof(0x0003_06c3)); // haswell
     assert!(!intel_needs_cpuid_spoof(0x0005_06e3)); // i7-6700, skylake
     assert!(!intel_needs_cpuid_spoof(0x000a_0655)); // comet lake
-
-    assert!(intel_needs_cpuid_spoof(0x000a_06a4)); // core ultra 7 165h, meteor lake
-
-    // the kernel panics where cores differ in their threads (msr 0x35: cores << 16 | threads)
-    assert!(intel_topology_is_uneven(16 << 16 | 22)); // core ultra 7 165h
-    assert!(intel_topology_is_uneven(6 << 16 | 8)); // core 3 100u
-    assert!(!intel_topology_is_uneven(4 << 16 | 8)); // i3-12100, performance cores only
-    assert!(!intel_topology_is_uneven(24 << 16 | 24)); // no second threads
-    assert!(!intel_topology_is_uneven(0)); // a vm: the kernel takes one of each
-    // the sites are in the amd set, and the counts it is told instead are one core with one thread
-    assert!(UNKNOWN_INTEL_SITES.iter().all(|va| AMD_PATCHES.iter().any(|p| p.va == *va)));
-    let topo = uneven_intel_topology_patches();
-    assert_eq!(topo.len(), 3);
-    assert_eq!(topo.iter().filter(|p| p.replace.starts_with(&[0xb8, 1, 0, 1, 0])).count(), 2);
 
     // Early marker cave relocations
     assert!(relocate_marker_cave(&[0u8; 161], 0xe000_0000, 1024, LOG_PA).is_none());
@@ -513,6 +510,92 @@ fn kputc_cave_and_site_point_where_they_should() {
 fn kext(rel: &str) -> String {
     let path = format!("{}/../../tools/m27/kext/{rel}", env!("CARGO_MANIFEST_DIR"));
     std::fs::read_to_string(&path).unwrap_or_else(|_| panic!("The drivers are missing (tools/m27/kext is empty). Run: git submodule update --init (no {path})"))
+}
+
+const TIGER: u32 = 0x0008_06c1;
+const ROCKET: u32 = 0x000a_0671;
+const ALDER: u32 = 0x0009_0672;
+const RAPTOR_U: u32 = 0x000b_06a3;
+const N3710: u32 = 0x0004_06c4;
+const HASWELL: u32 = 0x0003_06c3;
+const COMET: u32 = 0x000a_0655;
+
+fn intel(leaf1_eax: u32, hybrid: bool, per_core: u32, threads: u32, listed: Option<u32>) -> IntelTopology {
+    intel_topology(&IntelCpu { leaf1_eax, hybrid, per_core, threads, listed })
+}
+
+#[test]
+fn intel_processors_unknown_to_the_kernel_take_the_msr_patches() {
+    for eax in [TIGER, 0x0008_06d1, 0x000a_0660, ROCKET, ALDER, 0x0009_06a3, 0x000b_0671, RAPTOR_U, 0x000b_06f2, N3710] {
+        assert!(intel_takes_msr_patches(eax, false), "{eax:#x}");
+    }
+    // the processors the kernel knows: only where the install asks for it, as before
+    for eax in [HASWELL, COMET] {
+        assert!(!intel_takes_msr_patches(eax, false), "{eax:#x}");
+        assert!(intel_takes_msr_patches(eax, true), "{eax:#x}");
+    }
+}
+
+#[test]
+fn hybrid_intel_processors_get_the_flat_topology() {
+    // Core 3 100U (2 cores with 2 threads, 4 with one), i9-14900KF (8 with 2, 16 with one)
+    assert_eq!(intel(RAPTOR_U, true, 2, 8, Some(8)), IntelTopology::Flat);
+    assert_eq!(intel(0x000b_0671, true, 2, 32, Some(32)), IntelTopology::Flat);
+    // an odd number of threads, or a MADT that lists others than the package has
+    assert_eq!(intel(ALDER, false, 2, 13, None), IntelTopology::Flat);
+    assert_eq!(intel(ALDER, false, 2, 16, Some(12)), IntelTopology::Flat);
+    // equal cores
+    assert_eq!(intel(TIGER, false, 2, 8, Some(8)), IntelTopology::Kernel);
+    assert_eq!(intel(ROCKET, false, 2, 16, None), IntelTopology::Kernel);
+    // processors the kernel knows are never touched
+    assert_eq!(intel(HASWELL, false, 2, 8, Some(4)), IntelTopology::Kernel);
+    assert_eq!(intel(COMET, false, 2, 20, Some(8)), IntelTopology::Kernel);
+}
+
+#[test]
+fn leaf15_patch_only_where_the_kernel_would_divide_by_zero() {
+    let hz = 3_600_000_000;
+    // Comet Lake with a filled leaf (24 MHz crystal, 300/2) and with an empty or missing one
+    assert!(tsc_leaf15_patch(COMET, 0x16, 2, 300, hz).is_none());
+    assert!(tsc_leaf15_patch(COMET, 0x16, 0, 300, hz).is_some());
+    assert!(tsc_leaf15_patch(COMET, 0x16, 2, 0, hz).is_some());
+    assert!(tsc_leaf15_patch(COMET, 0xd, 7, 832, hz).is_some());
+    // no measured speed: better the kernel's own stop than a clock of 0 Hz
+    assert!(tsc_leaf15_patch(COMET, 0x16, 0, 0, 0).is_none());
+    // spoofed to Haswell, or Haswell: the kernel never reads the leaf
+    assert!(tsc_leaf15_patch(TIGER, 0x1b, 0, 0, hz).is_none());
+    assert!(tsc_leaf15_patch(HASWELL, 0xd, 0, 0, hz).is_none());
+}
+
+#[test]
+fn madt_counts_enabled_processors() {
+    let mut t = vec![0u8; 44];
+    t[..4].copy_from_slice(b"APIC");
+    for (id, flags) in [(0u8, 1u8), (1, 1), (8, 2), (9, 0)] {
+        t.extend_from_slice(&[0, 8, id, id, flags, 0, 0, 0]);
+    }
+    t.extend_from_slice(&[9, 16, 0, 0, 24, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0]);
+    let n = t.len() as u32;
+    t[4..8].copy_from_slice(&n.to_le_bytes());
+    assert_eq!(anathema_xboot::acpi::madt_enabled_cpus(&t), Some(3));
+    assert_eq!(anathema_xboot::acpi::madt_enabled_cpus(&t[..50]), None);
+}
+
+#[test]
+fn patches_that_do_not_fit_the_kernel_are_named_before_the_start() {
+    let lists = [EARLY_NMI_PATCHES, KPRINTF_PATCHES];
+    let all: Vec<&Patch> = lists.iter().flat_map(|l| l.iter()).collect();
+    let site = |pa: u64| *all.iter().find(|p| p.va - KBASE == pa).unwrap();
+    let fits = |pa: u64, _: usize| Some(site(pa).expect);
+    assert!(patches_out_of_place(&lists, fits).is_empty());
+    // patched in the file already
+    assert!(patches_out_of_place(&lists, |pa, _| Some(site(pa).replace)).is_empty());
+    // another kernel at one place, and a file that ends before it
+    let gone = KPRINTF_PATCHES[0].va;
+    for other in [Some(&[0x90u8; 4][..]), None] {
+        let bad = patches_out_of_place(&lists, |pa, n| if pa == gone - KBASE { other } else { fits(pa, n) });
+        assert_eq!(bad.iter().map(|p| p.va).collect::<Vec<_>>(), [gone]);
+    }
 }
 
 /// A collection blob with the two xHCI reset routines' log-block signature and every call site of the driver's 64-bit write.

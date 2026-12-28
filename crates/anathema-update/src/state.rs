@@ -74,9 +74,17 @@ impl Paths {
     pub fn helper(&self) -> PathBuf {
         self.abs("/Library/Anathema/anathema-update-helper")
     }
+    /// The driver manager's program, the same way.
+    pub fn driver_manager(&self) -> PathBuf {
+        self.abs("/Library/Anathema/anathema-driver")
+    }
     /// There once the home of the account `uid` has been looked at (`home`).
     pub fn home_repaired(&self, uid: u32) -> PathBuf {
         self.abs(&format!("/Library/Anathema/home-repaired-{uid}"))
+    }
+    /// There once an old installer's log on the boot partition has been looked at (`oldlog`).
+    pub fn install_log_cleared(&self) -> PathBuf {
+        self.abs("/Library/Anathema/install-log-cleared")
     }
     pub fn users(&self) -> PathBuf {
         self.abs("/Users")

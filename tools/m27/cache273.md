@@ -28,6 +28,14 @@ The VM kernel has no Sandbox MAC policy, so sandbox setup fails and the callers 
 | main | 355387396 | 0x7ff8152ec804 | libsystem_sandbox `sandbox_init_with_parameters` (sandbox_init jumps here) | 554889e5 -> 31c0c390 |
 | main | 355398258 | 0x7ff8152ef272 | libsystem_sandbox `sandbox_apply_bytecode` | 554889e5 -> 31c0c390 |
 
+The libsecinit row is gone since 2026-12-21: AnathemaSandbox answers what libsecinit asks, so secinitd sets up the app
+sandbox and the container for real (`kext/AnathemaSandbox`). The other two are gone since 2026-12-23: with them every
+daemon that enters its own sandbox (dasd, cloudd, ...) was told "done" and ran without one, even for a profile that
+does not exist. They need AnathemaSandbox: with nothing to answer call 0 those daemons would exit.
+Programs that check the result stopped: the GPU and network helpers of Chrome, VS Code, Signal and every other Chromium or
+Electron app trap when `sandbox_check(getpid())` says "not sandboxed" after `sandbox_init_with_parameters` said 0 (SIGTRAP,
+exit code 5; found by BluePhi09, #346). `kext/AnathemaSandbox/tests/init_probe.c` does the same in a guest.
+
 Re-signed: main .sig 7143424 bytes at 913637376, .06 .sig 8912896 bytes at 1139245056 (4 KiB pages).
 
 ## TCC launch disclosure (fix273o)

@@ -630,7 +630,9 @@ pub fn read_aot_except(list_tsv: &Path, ours: impl Fn(&str) -> bool) -> Result<A
         let d = std::fs::read(dir.join(f)).with_context(|| format!("m27aot output {f}"))?;
         let sl = x86_64_slices(&d);
         ensure!(!sl.is_empty(), "m27aot output {f} has no x86_64 slice");
-        for s in sl {
+        // the install step puts our library into this one, or leaves it as it is: both are m27aot's output
+        let queued = if l.split('\t').next() == Some(&anathema_rootapply::iconqueue::AGENT[1..]) { anathema_rootapply::iconqueue::patch(&d).ok() } else { None };
+        for s in sl.into_iter().chain(queued.as_deref()) {
             let sig = signature(s).with_context(|| format!("m27aot output {f} is not signed"))?;
             ensure!(sig.verified() && sig.adhoc() && !sig.cms, "m27aot output {f} is not an intact ad-hoc signature");
             for cd in sig.cds {
@@ -756,6 +758,18 @@ pub fn embed(image: &mut [u8], list: &[u8]) -> Result<()> {
     room.fill(0);
     room[..list.len()].copy_from_slice(list);
     image[head + 4..head + 8].copy_from_slice(&(list.len() as u32).to_le_bytes());
+    Ok(())
+}
+
+/// Takes the list out of a kernel collection, which leaves the same bytes for every installation. One that has no place
+/// for a list stays as it is.
+pub fn clear(image: &mut [u8]) -> Result<()> {
+    let mut at = image.windows(SLOT_MARK.len()).enumerate().filter(|(_, w)| w == SLOT_MARK).map(|(i, _)| i);
+    let Some(start) = at.next() else { return Ok(()) };
+    ensure!(at.next().is_none(), "more than one place for a trust cache");
+    let head = start + SLOT_MARK.len();
+    let cap = le32(image, head).context("cut short")? as usize;
+    image.get_mut(head + 4..head + 8 + cap).context("the room for the trust cache is cut short")?.fill(0);
     Ok(())
 }
 
