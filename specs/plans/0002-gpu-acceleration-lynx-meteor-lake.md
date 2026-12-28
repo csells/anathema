@@ -456,8 +456,41 @@ real Lynx hardware and have already gone further (live-metal kernel bring-up).
      LLVM 23 + SPIRV-LLVM-Translator on Mesa 26.3, expat enabled. Kext side: `xg_fd.c`
      dispatches `'N'` + `GET_PCIINFO`, `xg_i915_map.c` the `0x40/0x41` map/unmap, `xg_drm_sync.c`
      the `0x42/0x43` fences, `"i915"` the stock `DRM_IOCTL_VERSION`.
-6. Display/AGDC/FB ported from ArcXe (MIT), 26C62 layouts re-derived behind the runtime
-   verifier; AnathemaMetal + the fixed compositor → GPU-composited Metal desktop on Lynx.
+6. ◖ **In progress (2026-12-27)** — Display/present on the real engine → GPU-composited
+   Metal desktop on Lynx. Cross-tree source map (2026-12-27) pinned the concrete seam:
+   - **Already real (or can be):** AnathemaFB owns the live Gen12 plane via
+     `intelScanoutRAM` (RAM-backed GGTT alias, adopt-only — `hw_intel.cpp:488`), and the
+     AnathemaMetal plugin (`tools/m27/metal/`) is a device-agnostic Vulkan client that
+     `dlopen`s the ICD (`runtime/vk.mm:40`, `gate.m:120`), so WindowServer's Metal
+     **compositing** runs on the real `7d55` once the installed ICD is anv on XeGfx's
+     `renderD128` (now proven, Milestone 5). Compositing lands in an IOSurface
+     (`texture.mm:308`), not a scanout.
+   - **The gap = present.** `AnathemaGA.cpp` `dp_performTransaction→dp_show→dp_flip`
+     (`:1349/1217/1099`) presents by CPU-copying into the scanout RAM or a GGTT alias — no
+     real GPU op — and its completion stamp is **faked** (`em_writeStamp`/`em_waitForStamp`
+     `:644/664` report "already reached").
+   - **The real requirement (reconciled with hardware):** the ~98s wedge is NOT at the
+     present stamp (hardware: `em_waitForStamp` fires 0 times) — it is inside Apple's
+     `IOAccelDisplayPipeTransaction2` **activation**, which wants a **type-2 GPU
+     context / command channel** (device-less AnathemaGA rejects it, `0xe00002be`) to
+     submit its setup/arm op, and blocks when there isn't one. So Milestone 6 needs
+     AnathemaGA to expose a **real command channel (type-2 userclient + `IOAccelFIFOChannel2`)
+     backed by XeGfx's proven engine**, so the activation op executes and the stamp
+     advances — the present blit (CPU copy into AnathemaFB's live scanout RAM, or a
+     `renderD128` blit) is the easy half; the real channel is the hard half.
+   - **Ownership:** AnathemaFB stays the sole owner of the Gen12 plane + GGTT; XeGfx is
+     reduced to a render/blit **client** on `renderD128` (both trees currently rewrite the
+     same `GSM`/`PLANE_SURF` — they must not co-own the plane).
+   - **Next (gating RE):** disassemble 26C62 `IOAccelDisplayPipeTransaction2` activation
+     (binary in xkc.bin on Lynx; slot layout in
+     `specs/`-external `~/src/kcabi/abi/graphics/*/IOAccelDisplayPipeTransaction2.vtable.txt`)
+     to find the exact blocking wait and which accel vtable method(s) it drives → the
+     minimum channel surface to implement over XeGfx. Then build the transport: export
+     AnathemaFB's `intelScanoutRAM` pages as a shared buffer, a fence crossing the kext
+     boundary, and a kernel-side submission path from AnathemaGA into XeGfx's engine
+     (Milestone 5 proved userspace→`renderD128`; the display pipe runs in the kernel).
+   - Earlier framing: Display/AGDC/FB ported from ArcXe (MIT), 26C62 layouts re-derived
+     behind the runtime verifier; AnathemaMetal + the fixed compositor.
 
 ## Security relaxations (running list)
 
