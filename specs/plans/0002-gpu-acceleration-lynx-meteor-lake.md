@@ -478,17 +478,27 @@ real Lynx hardware and have already gone further (live-metal kernel bring-up).
      backed by XeGfx's proven engine**, so the activation op executes and the stamp
      advances — the present blit (CPU copy into AnathemaFB's live scanout RAM, or a
      `renderD128` blit) is the easy half; the real channel is the hard half.
+   - **UPDATED 2026-12-28 (agent/core-ultra, synthEDID + d80bfc3 fixes, booted + on-box dmesg via apfs-edit, hard line §2.4) — the failure has MOVED past activation; the ~98s "blocks at activation" framing above is SUPERSEDED.** With the synthetic-EDID fix (see Milestone-6 note below / `anathema-gpu-metal-landscape` memory) the box no longer livelocks in CoreDisplay and no longer blocks at pipe activation: `newUserClient(type 4) -> IOAccelDisplayPipeUserClient2` **succeeds @102s** (ret 0), `type 33` IOAccelMemoryInfoUserClient @102.4s, WindowServer shapes ~N compositor AnaSurfaces @96s, and the box advances all the way to the **SecurityAgent login screen @106s**. **BUT the dmesg to the reset shows ZERO `anathema-dp`/`dp_performTransaction`/`dp_show`/`dp_flip` lines — WindowServer opened the pipe but NEVER submitted a present transaction before the box SILENTLY HARD-RESETS ~108s (no `.panic`, no fresh crash report, no kernel log after 106.4s).** A controlled stable-software-build boot (AGDP-only, no accelerator) logs the IDENTICAL keystore `sel:31 uid-1` error at the same point yet SURVIVES to a stable login screen (240s+), so the reset is NOT the keystore and NOT CoreDisplay — it is specific to the full accel stack (AnathemaFB-owns-display + AnathemaGA/XeGfx/AnathemaMetal matched). Since no AnathemaGA present ran, the fault is UPSTREAM of the display-pipe blit. **CONFIRMED by an `anametal=0` control boot (diagam0, same 20a84ec4 collection, Metal render OFF but the accel stack still owns the display): the box SURVIVES to a stable login screen (189s+), identical to the software build — so the fatal path is specifically the Metal compositor's GPU render of the first real login-UI content (AnathemaMetal→anv→XeGfx→`renderD128`→7d55) hanging the engine (an iGPU engine hang hard-resets the box; Milestone 5 proved ONE anv execbuffer completes, but the compositor's real render pass does not).** A secondary suspect is the **faked completion stamps** (`em_testEventUnlocked`/`em_waitForStamp` report "reached") letting WindowServer/CoreAnimation use a surface whose real GPU work never completed. (Also: even anametal=0 never runs AnathemaGA `dp_show`/`dp_flip` — WindowServer opens the type-4 pipe @102s but submits no transaction — so the CPU-copy present path is unexercised in both configs.) **So the M6 "real command channel" is still the target, but the IMMEDIATE gating question is now: what exactly executes (or hangs) on the 7d55 at ~107s when the compositor renders real UI — not "what blocks at activation".**
    - **Ownership:** AnathemaFB stays the sole owner of the Gen12 plane + GGTT; XeGfx is
      reduced to a render/blit **client** on `renderD128` (both trees currently rewrite the
      same `GSM`/`PLANE_SURF` — they must not co-own the plane).
-   - **Next (gating RE):** disassemble 26C62 `IOAccelDisplayPipeTransaction2` activation
-     (binary in xkc.bin on Lynx; slot layout in
-     `specs/`-external `~/src/kcabi/abi/graphics/*/IOAccelDisplayPipeTransaction2.vtable.txt`)
-     to find the exact blocking wait and which accel vtable method(s) it drives → the
-     minimum channel surface to implement over XeGfx. Then build the transport: export
-     AnathemaFB's `intelScanoutRAM` pages as a shared buffer, a fence crossing the kext
-     boundary, and a kernel-side submission path from AnathemaGA into XeGfx's engine
-     (Milestone 5 proved userspace→`renderD128`; the display pipe runs in the kernel).
+   - **Next (gating RE), REVISED 2026-12-28 for the moved failure:** the box no longer
+     blocks at activation, so the first question is now **what executes/hangs on the 7d55 at
+     ~107s**. Concrete next diagnostic (one boot): capture at uptime ~104-107s, just before
+     the silent reset — (a) `/usr/bin/sample WindowServer` and `sample` of the
+     `com.apple.coreanimation.render-server` thread (is it mid-GPU-submit/wait, or idle?);
+     (b) `ioreg` of XeGfx/`renderD128` + AnathemaGA engine/submission counters (did any GPU
+     command get issued?); (c) a Metal-off control (`anametal=0` in xargs, keep
+     AnathemaFB+synthEDID) — if the box then survives to a stable login like the software
+     build, that CONFIRMS the Metal/anv/XeGfx compositor render is the fatal path. Then, per
+     the result, either fix the compositor-render/stamp path or build the real channel.
+   - **Then build the transport (unchanged):** disassemble 26C62 `IOAccelDisplayPipeTransaction2`
+     activation (binary in xkc.bin on Lynx; slot layout in `specs/`-external
+     `~/src/kcabi/abi/graphics/*/IOAccelDisplayPipeTransaction2.vtable.txt`) for the minimum
+     channel surface; export AnathemaFB's `intelScanoutRAM` pages as a shared buffer, a fence
+     crossing the kext boundary, and a kernel-side submission path from AnathemaGA into
+     XeGfx's engine (Milestone 5 proved userspace→`renderD128`; the display pipe runs in the
+     kernel); replace the faked `em_*` stamps with real GPU completion.
    - Earlier framing: Display/AGDC/FB ported from ArcXe (MIT), 26C62 layouts re-derived
      behind the runtime verifier; AnathemaMetal + the fixed compositor.
 
