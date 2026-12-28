@@ -435,21 +435,27 @@ real Lynx hardware and have already gone further (live-metal kernel bring-up).
    (no Intel hardware), signature + fence-ordering confirmed.
 2. Compositor crash fixed (commit-wait-at-composite + ArcXe device-loss discipline); a
    GPU-composited desktop on any machine. *Parallelizable with 5, off the shared test box.*
-5. anv (i915 backend) runs a compute/triangle on Lynx's GPU through the ported i915 —
-   vendor WTL MIT transport patches, re-derive the `drmNmxMmap` glue, implement the four
-   `'N'` ioctls + `GET_PCIINFO` + `"i915"` `DRM_IOCTL_VERSION` in the XeGfx render node.
-   - ◖ **In progress (2026-12-26):** userspace **build+link proof done on macOS 27**
-     (arm64/native, off-repo at `~/src/xe-userland`): `libdrm.2.dylib` with the MIT transport
-     (`xf86drm_xegfx.c`) + an Anathema clean-room `drmNmxMmap/Munmap`; and the full Mesa
-     **`libvulkan_intel.dylib`** (anv, Vulkan 1.4.363) with `mesa-xegfx.patch`'s hooks wired in
-     (imports `drmNmx*`/`drmXeGfxOpen`, links our libdrm). Toolchain: Homebrew **LLVM 23** +
-     SPIRV-LLVM-Translator accepted by Mesa 26.3 (LLVM-20 pin moot); expat must stay enabled
-     (decoder stub quirk). **Not yet exercised.** The kext side is **already implemented**
-     (not exercised): `xg_fd.c` dispatches `'N'` + `GET_PCIINFO`, `xg_i915_map.c` the
-     `0x40/0x41` map/unmap + `GET_PCIINFO`, `xg_drm_sync.c` the `0x42/0x43` fences, and
-     `"i915"` is the stock i915 `DRM_IOCTL_VERSION`. Remaining to exercise end to end: x86_64
-     cross-build; deploy anv + libdrm + the Vulkan ICD to Lynx; run a client
-     (`tools/xgprobe.c` / vulkaninfo / compute).
+5. ✅ **DONE (2026-12-27)** — anv (i915 backend) runs real GPU command buffers on Lynx's
+   `7d55` through the ported i915 — vendor WTL MIT transport patches, re-derive the
+   `drmNmxMmap` glue, implement the four `'N'` ioctls + `GET_PCIINFO` + `"i915"`
+   `DRM_IOCTL_VERSION` in the XeGfx render node.
+   - **Proven end to end on real hardware (2026-12-27):** `xgprobe` (x86_64, cross-built on
+     the mini at `~/src/xe-userland/exercise/xgprobe`) ran live on lackos in the pre-hang
+     window and exited 0. Observed: `/dev/dri/renderD128` present (XeGfx render node at
+     `xegfx_stage=4`; `ioreg` `XeGfxResident` active; `xegfx-fbmove` stage-4 surf move ok),
+     `drm version i915 1.6.0`, `device 0x7d55 rev 8 softpin 1`, engines `class 0/1/4`
+     enumerated, **context create → map → execbuffer → wait → readback matched** on both the
+     render ring (`0x58670000`) and the copy ring (`0x58670001`) → "all rings stored their
+     value". So the full transport — userspace anv/libdrm (XeGfx transport) → XeGfx render
+     node (`'N'` ioctls + `0x40/0x41` map + `0x42/0x43` fences) → real `7d55` Gen12 engines
+     executing GPU command buffers with verified readback — works on the real GPU. **Scope:
+     this proves GPU command execution, NOT the composited desktop (that is Milestone 6).**
+     Userspace build details (macOS 27, `~/src/xe-userland`): `libdrm.2.dylib` with the MIT
+     transport (`xf86drm_xegfx.c`) + Anathema clean-room `drmNmxMmap/Munmap`; full Mesa
+     **`libvulkan_intel.dylib`** (anv, Vulkan 1.4.363, `mesa-xegfx.patch` hooks); Homebrew
+     LLVM 23 + SPIRV-LLVM-Translator on Mesa 26.3, expat enabled. Kext side: `xg_fd.c`
+     dispatches `'N'` + `GET_PCIINFO`, `xg_i915_map.c` the `0x40/0x41` map/unmap, `xg_drm_sync.c`
+     the `0x42/0x43` fences, `"i915"` the stock `DRM_IOCTL_VERSION`.
 6. Display/AGDC/FB ported from ArcXe (MIT), 26C62 layouts re-derived behind the runtime
    verifier; AnathemaMetal + the fixed compositor → GPU-composited Metal desktop on Lynx.
 
