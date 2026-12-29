@@ -97,6 +97,9 @@ python3 tools/m27/p1/verify.py boot.log --s3-platform platform.txt
 `AE_NOT_FOUND` means the running namespace did not supply the S3 sleep
 types. Stop the S3 test if the firmware or loader check fails. The separate
 low power S0 flag describes another capability. It cannot establish S3.
+On the tested P1, ACPICA returned `AE_NOT_FOUND`, the platform reported
+`S3 prepared = No`, and Fedora exposed only `s2idle` in
+`/sys/power/mem_sleep`. This configuration cannot run the S3 test.
 
 Even with a prepared platform, check the system sleep preventers in
 `pmset -g` both awake and with the display asleep. Match the named service
