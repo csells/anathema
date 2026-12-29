@@ -30,6 +30,7 @@ one AnathemaAccel test.cpp
 one AnathemaAMDGPIO test.cpp
 one AnathemaCPPC test.cpp
 one AnathemaHWP test.cpp
+one AnathemaFBMem test.cpp
 one AnathemaDriveGuard test.cpp
 one AnathemaI2CHID test.cpp -Wno-missing-field-initializers
 one AnathemaI2CHID test_touchpad.cpp -Wno-missing-field-initializers

@@ -42,7 +42,7 @@ These are reports from testers, mostly not repeated by us. They used different b
 | Lenovo ThinkPad T14s Gen 2 AMD, Ryzen 7 PRO 5850U | Desktop | Keyboard and trackpad dead. |
 | MacBook Pro 2019 (16 inch) | Booted from USB | Needs a changed loader for the T2 chip: not in 0.1.2, but in 0.1.3. |
 | HP 14 inch laptop, Core 3 100U (Raptor Lake) | Login window and desktop with local builds | Needs loader and driver changes that are not released. |
-| Lenovo ThinkPad P1 Gen 7, Core Ultra 7 165H | Desktop with local builds, all 16 cores | [Local test procedure](../tools/m27/p1/README.md). USB keyboard and Ethernet on 00:14.0. Local graphics drivers. Physical gestures, Wi-Fi connectivity and audio remain unverified. |
+| Lenovo ThinkPad P1 Gen 7, Core Ultra 7 165H | Desktop with local builds, all 16 cores | [Local test procedure](../tools/m27/p1/README.md). USB keyboard and RTL8153 Ethernet on 00:14.0. Private graphics drivers. The Sensel touchpad registered. BE200 scan timed out. Speaker amplifiers await firmware. |
 | ASUS ROG Flow X13 | Start menu only | 19 of 19 starts went to Linux. macOS was not installed. |
 | Acer Nitro ANV15-51, i5-13400H | Stops when the loader hands over | |
 | Dell PC with a 12th generation Intel processor | Stops when the loader hands over | |

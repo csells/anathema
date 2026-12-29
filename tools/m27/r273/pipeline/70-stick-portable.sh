@@ -340,6 +340,15 @@ if [ "${M27_NET_URE:-0}" = 1 ]; then
   NET_ROOTS="$NET_ROOTS com.apple.driver.usb.realtek8153patcher com.apple.driver.usb.cdc.ncm"
 fi
 
+# M27_NET_URE_DRIVER=1 selects the vendor interface on the P1 adapter. The
+# separate M27_NET_URE option above still enables Apple's CDC drivers.
+if [ "${M27_NET_URE_DRIVER:-0}" = 1 ]; then
+  [ "${M27_NET:-0}" = 1 ] || die "M27_NET_URE_DRIVER needs M27_NET=1"
+  log "AnathemaURE ($KEXT_BUILD build)"; kext_build AnathemaURE
+  cp "$M27T/kext/AnathemaURE/LICENSE" "$S/LICENSE.AnathemaURE"
+  NET_ROOTS="$NET_ROOTS net.summyt.anathema.ure"
+fi
+
 # M27_HDA=1 (experimental, off by default; as in 70-stick.sh): onboard audio through Anathema's own HDA driver
 # (kext/AnathemaHDA). 27 ships no AppleHDA; IOAudioFamily comes from the 27.3 KDK, with the entitlement shim from
 # gen_kext_overrides.py: its user client wants com.apple.private.audio.driver-host, which the AMFI stand-in cannot see.
@@ -457,6 +466,12 @@ plistlib.dump({
 PY
   LAPTOP_ROOTS="$LAPTOP_ROOTS com.apple.driver.AppleTopCaseHIDEventDriver net.summyt.anathema.trackpad"
   LAPTOP_KC="--strip com.apple.driver.AppleTopCaseHIDEventDriver:IOKitPersonalities"    # for Apple's own keyboards, 40 KB
+fi
+# The P1 Gen 7 GOP console is outside the Intel display controller's BARs.
+if [ "${M27_FBMEM:-0}" = 1 ]; then
+  [ -n "$KEXT_BUILD" ] || die "M27_FBMEM needs a source build (M27_KEXT_LINUX=1 on Linux)"
+  log "AnathemaFBMem ($KEXT_BUILD build)"; kext_build AnathemaFBMem
+  LAPTOP_ROOTS="$LAPTOP_ROOTS net.summyt.anathema.fbmem"
 fi
 # M27_HWP=1 (experimental, off by default; run on one Core Ultra 7 165H): Intel's hardware P-states for processors the
 # loader shows to the kernel as a Haswell (kext/AnathemaHWP). The kext does nothing without boot-arg anxhwp=2, added here.

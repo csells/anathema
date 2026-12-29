@@ -41,16 +41,42 @@ def check_metal(log):
         raise ValueError("expected 16 ordered, exact Metal frames and successful completion")
 
 
+def check_power(log, previous=None):
+    """Read only the driver's three integer properties from an ioreg capture."""
+    def number(key):
+        values = re.findall(r'"AnathemaHWP ' + key + r'"\s*=\s*([0-9]+)\s*$', log, re.MULTILINE)
+        if len(values) != 1:
+            raise ValueError(f"expected one HWP {key} record")
+        return int(values[0])
+
+    cpus, good, resumes = number("boot CPUs"), number("readbacks"), number("resumes")
+    if cpus != 16 or good != cpus:
+        raise ValueError(f"expected 16 boot CPUs and readbacks, got {good}/{cpus}")
+    if previous is not None and resumes <= previous:
+        raise ValueError("no fresh HWP resume measurement")
+    return resumes
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("boot", type=Path)
     parser.add_argument("--metal", type=Path)
+    parser.add_argument("--power", type=Path, help="HWP ioreg capture before sleep")
+    parser.add_argument("--wake", type=Path, help="HWP ioreg capture after wake")
     args = parser.parse_args()
+    if args.wake and not args.power:
+        parser.error("--wake requires --power")
     try:
         check_boot(args.boot.read_text())
         print("P1 loader records match")
         if args.metal:
             check_metal(args.metal.read_text())
             print("Metal readback matches all 2,097,152 pixels")
+        if args.power:
+            count = check_power(args.power.read_text())
+            print(f"HWP readback matched on 16 CPUs at resume count {count}")
+            if args.wake:
+                count = check_power(args.wake.read_text(), count)
+                print(f"HWP readback matched on 16 CPUs at resume count {count}")
     except (ValueError, OSError) as error:
         parser.error(str(error))

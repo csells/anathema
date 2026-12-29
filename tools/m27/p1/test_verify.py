@@ -1,6 +1,6 @@
 import unittest
 
-from verify import check_boot, check_metal
+from verify import check_boot, check_metal, check_power
 
 
 SPLITS = "xhci: 64-bit register splits: 14 writes, 17 reads"
@@ -43,3 +43,14 @@ class EvidenceTests(unittest.TestCase):
                 check_metal("\n".join(lines))
         with self.assertRaises(ValueError):
             check_metal("\n".join(FRAMES).replace("mismatches=0", "mismatches=1", 1))
+
+    def test_only_fresh_readbacks_after_wake(self):
+        boot = ('"AnathemaHWP boot CPUs" = 16\n'
+                '"AnathemaHWP readbacks" = 16\n'
+                '"AnathemaHWP resumes" = 0\n')
+        before = check_power(boot)
+        self.assertEqual(before, 0)
+        self.assertEqual(check_power(boot.replace("= 0", "= 1"), before), 1)
+        for bad in [boot, boot * 2, boot.replace("16", "15"), "", boot.replace("resumes", "other")]:
+            with self.assertRaises(ValueError):
+                check_power(bad, before)

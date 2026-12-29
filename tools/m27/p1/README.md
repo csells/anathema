@@ -48,17 +48,25 @@ P1_XKC=stick/xkc.bin P1_XCP3=stick/xcp3.bin \
    Check the fresh ESP boot log, 16 online CPUs, WindowServer, Finder,
    internal display, a key event and USB Ethernet traffic. Identify the
    parent PCI controller for each device. To demonstrate both controllers,
-   exercise a device on each.
+   exercise a device on each. The P1 USB Ethernet adapter uses
+   `M27_NET=1 M27_NET_URE_DRIVER=1` on portable step 70. Verify that
+   `ioreg -r -c AnathemaURE -l` shows the active Ethernet interface as a
+   child. Loading the CDC patcher alone does not prove it owns the adapter.
+   Keep that network path available for recovery.
 2. Rebuild the same collection with the new linker. Retest after enabling
    `M27_HWP=1` in portable step 70. Read `ioreg -r -c AnathemaHWP -l`.
    Compare `AnathemaHWP boot CPUs` and `AnathemaHWP readbacks` with the 16
    online CPUs. Require an increase in `AnathemaHWP resumes` after system
-   sleep before counting the readbacks as a new measurement. Report throughput, clocks, temperatures
+   sleep before counting the readbacks as a new measurement.
+   Pass the two captures to the verifier with `--power before.txt --wake after.txt`. Report throughput, clocks, temperatures
    and battery drain separately.
 3. On a muxless machine whose display uses the VGA controller, portable step
    70 supports `M27_NODGPUFB=1` to restrict the framebuffer match. The
    separate P1-only PCI filter uses the boot argument `lynx_nodgpu=1`.
    Check the expected PCI identity and confirm the integrated GPU survives.
+   On the tested 3840 × 2400 model, `M27_FBMEM=1` also builds the
+   console memory helper. Confirm `AnathemaFBMem bytes` is 36864000 in
+   the registry. The helper rejects other GPU IDs and console layouts.
 4. Test `M27_INPUT=1 M27_TRACKPAD=1`. Confirm the Sensel device and the
    multitouch event driver attach. Physically verify pointer, click, scroll,
    pinch, rejection of unintended contacts and operation after wake.
