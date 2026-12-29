@@ -49,7 +49,7 @@ P1_XKC=stick/xkc.bin P1_XCP3=stick/xcp3.bin \
    internal display, a key event and USB Ethernet traffic. Identify the
    parent PCI controller for each device. To demonstrate both controllers,
    exercise a device on each. The P1 USB Ethernet adapter uses
-   `M27_NET=1 M27_NET_URE_DRIVER=1` on portable step 70. Verify that
+   `M27_NET=1 M27_NET_URE=1 M27_NET_URE_DRIVER=1` on portable step 70. Verify that
    `ioreg -r -c AnathemaURE -l` shows the active Ethernet interface as a
    child. Loading the CDC patcher alone does not prove it owns the adapter.
    Keep that network path available for recovery.
@@ -72,8 +72,10 @@ P1_XKC=stick/xkc.bin P1_XCP3=stick/xcp3.bin \
    pinch, rejection of unintended contacts and operation after wake.
 5. With `M27_NET=1`, test the BE200 using one interface at a time.
    `M27_WIFI=intel` presents Ethernet and `M27_WIFI=native` presents Wi-Fi.
-   Record firmware and PNVM loading, scan count, association to an authorized
-   network, traffic on the radio and reconnect. Keep credentials out of logs.
+   Record firmware and PNVM loading, scan status and fresh result counts.
+   The scan counter advances even on timeout. Verify association to an
+   authorized network, traffic on the radio and reconnect separately.
+   Keep network identifiers and credentials out of logs.
 6. For `M27_HDA=1`, inspect the ALC287 routes and TAS state. Verify headphone
    and speaker output separately at low volume. Test the external microphone
    with consent. The internal microphones use the Intel DSP.

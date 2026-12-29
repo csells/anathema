@@ -17,7 +17,7 @@ Target: macOS 27.3, the final release (26C62). One row per PC. ✅ works · 🟡
 | HP ProDesk 400 G5 (Coffee Lake) | ✅ | untested | untested | ✅ | ✅ | untested | 🟡 | ✅ |
 | Ryzen 5 5500 + GTX 1650 (A520MHP) | ✅ | ✅ | ✅ | ✅ | untested | untested | 🟡 whole desktop in test starts | ✅ 12 threads |
 | HP 14" laptop (Core 3 100U, Raptor Lake) | 🟡 local build | ✅ | 🟡 software drawing, slow | untested | ➖ no port | untested | 🟡 test apps only | 🟡 `cpus=2` |
-| Lenovo ThinkPad P1 Gen 7 (Core Ultra 7 165H, Meteor Lake) | 🟡 local build | ✅ | ✅ | 🟡 USB keyboard | ➖ USB Ethernet works | untested | 🟡 Intel desktop with private graphics drivers | ✅ 16 cores, one thread each |
+| Lenovo ThinkPad P1 Gen 7 (Core Ultra 7 165H, Meteor Lake) | 🟡 local build | ✅ | ✅ | 🟡 USB keyboard | ✅ USB Ethernet | 🟡 engines only | 🟡 Intel desktop with private graphics drivers | ✅ 16 cores, one thread each |
 
 These rows are machines with our own measurements. Reports from testers are [further down](#reported-by-testers).
 
@@ -86,10 +86,12 @@ Newest first. One line per milestone, finding or fix, with the date. Link commit
 - The ACPI platform, Sensel, BE200 and audio builds reached Finder with the same loader. One GPU timeout was already present on first observation of the PCI and audio builds. Both identical repeat boots stayed at zero through Metal and a minute of idle. Cause unresolved.
 - The Sensel registered with the Apple multitouch driver. WindowServer logged a CreateTrackpadPipeline assertion and no physical gestures were exercised. The BE200 loaded API 90 firmware and exposed an Ethernet interface. A scan returned -60 (timeout) with zero cached results. The ALC287 published audio engines. AnathemaTAS was waiting for firmware. No playback or capture tested.
 - On the P1 the sole wired interface is a child of AnathemaURE. AppleUSBRealtek8153Patcher was loaded but did not own it. The local AnathemaFBMem driver also attached to the boot GPU. Kept both drivers in the hardware tests and added opt-in builds for each. The HWP readback build reported 16 matches for 16 boot CPUs.
+- The final P1 collection (SHA-256 prefix be8bf2ff, EFI 08dbf625) booted 120 bundles with a 486405-byte plist under the 516096-byte limit. AnathemaFBMem added exactly 36864000 bytes for the 3840 × 2400 console. The RTL8153 revision 0x5c20 carried wired traffic at a negotiated 1000 Mbit/s full duplex. All 16 HWP boot readbacks matched.
+- Across five display wakes, IODisplayWrangler moved from power state 1 to 4 each time. WindowServer and Ethernet stayed up, the GPU timeout count stayed at zero and all 2097152 Metal pixels matched afterward. A separate system sleep request reached DarkWake. The kernel logged kPMChildPreventSystemSleep with `.Display_boot` listed. HWP resumes stayed at zero. System sleep and HWP restoration remain unverified.
 - Fedora identified the BE200 and two digital microphones on the Intel DSP. Replaying the ALC287 codec selects the external microphone. Internal microphone capture needs a DSP path.
 
 - ThinkPad P1 Gen 7, Core Ultra 7 165H, 26C62 with local builds. All 16 active processors accepted the Intel HWP request. Efficiency-core throughput improved under load. Clock rates and battery life still need direct measurements.
-- In a later local test, the desktop survived five display wakes with one GPU timeout. One requested system sleep and scheduled wake added no GPU timeouts. The sleep notification log contains a 4257 ms framebuffer acknowledgement. Its contribution to wake latency and the ACPI sleep state remain unknown.
+- On the earlier private Run B collection with its original loader, the desktop survived five display wakes with one GPU timeout. One requested system sleep and scheduled wake added no GPU timeouts. The sleep notification log contains a 4257 ms framebuffer acknowledgement. Its contribution to wake latency and the ACPI sleep state remain unknown.
 - With local XeGfx drivers, WindowServer composited the desktop on the Intel GPU across three boots with Apple's original IOAcceleratorFamily2 surface checks. Display wake still caused occasional timeouts.
 - The Sensel touchpad descriptor allows contact ID 16. A host test using that descriptor reproduced the lost contact and passed after mapping contact IDs to free slots. Physical gestures remain untested.
 
