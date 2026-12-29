@@ -174,6 +174,28 @@ wake source, sustained residency and battery energy separately. Use the
 same session and power source for each pair, keep the clock stable and
 save and restore the original settings around temporary timeout tests.
 
+### AC timeout control
+
+Use `python3 tools/m27/p1/idle.py --timeout DIRECTORY` to check the P1 control
+with the system sleep preventer still present. It expects the original AC
+timers to be off. Verify idle conditions and recovery, save all profiles,
+arrange automatic restoration, then temporarily select one minute for the
+display and two minutes for system sleep on AC. Preserve other settings
+and all power guards. Leave the machine idle without a terminal or user
+input. Check that the display went off and the machine stayed up. Save
+these private files in the same directory.
+
+| Capture | Filenames |
+|---|---|
+| `pmset -g custom` before and after restoration | `custom-before`, `custom-after` |
+| `pmset -g` before changing timers, after and past two minutes | `before`, `enabled`, `late-state` |
+| `capture-idle.sh` while lit and past each timeout | `awake.txt`, `early.txt`, `late.txt` |
+| `capture-idle.sh` after restoring settings and waking the display | `restored.txt` |
+
+Check activity and preventers in the power log independently. A passed
+control means the display went off and came back while system sleep
+remained blocked.
+
 ## Metal and loader evidence
 
 Run the probe in a logged-in GUI session. Preserve stdout, stderr, command

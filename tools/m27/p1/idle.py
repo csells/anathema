@@ -70,13 +70,52 @@ def compare(a, b, *, resume=False):
     return delta / a.hz, short, long
 
 
+def check_timeout(directory):
+    """Check the AC-only 1/2 minute timer control, including restoration."""
+    def settings(file, display, system):
+        text = (directory / file).read_text()
+        for key, expected in [("displaysleep", display), ("sleep", system)]:
+            values = re.findall(r"^[ \t]*" + key + r"[ \t]+(\d+)\b", text, re.M)
+            if values != [str(expected)]:
+                raise ValueError(f"unexpected {key} setting in {file}")
+
+    settings("before", 0, 0)
+    settings("enabled", 1, 2)
+    settings("late-state", 1, 2)
+    original = (directory / "custom-before").read_text()
+    if not original.strip() or original != (directory / "custom-after").read_text():
+        raise ValueError("original settings were not verified after the test")
+    awake, early, late, restored = [
+        parse((directory / (name + ".txt")).read_text())
+        for name in ("awake", "early", "late", "restored")
+    ]
+    if awake.source != "AC Power" or (awake.display, early.display, late.display, restored.display) != (4, 1, 1, 4):
+        raise ValueError("missing display-off or wake observation on AC")
+    if early.start - awake.finish <= 60 or late.start - awake.finish <= 120:
+        raise ValueError("observations do not span the selected idle timers")
+    compare(awake, early)
+    off = compare(early, late)
+    compare(late, restored)
+    return off
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("before", type=Path)
-    parser.add_argument("after", type=Path)
+    parser.add_argument("before", type=Path, nargs="?")
+    parser.add_argument("after", type=Path, nargs="?")
+    parser.add_argument("--timeout", type=Path, help="directory of the AC display-only control")
     parser.add_argument("--resume", action="store_true", help="require a single fresh sleep and wake")
     args = parser.parse_args()
     try:
+        if args.timeout:
+            if args.before or args.after or args.resume:
+                parser.error("--timeout takes only the control directory")
+            seconds, low, high = check_timeout(args.timeout)
+            print("AC timers restored. Display 4 -> 1 -> 1 -> 4. No kernel sleep/wake or HWP resume.")
+            print(f"Platform residency between off samples {seconds:.4f} s over {low} to {high} s")
+            raise SystemExit(0)
+        if not args.before or not args.after:
+            parser.error("provide two snapshots or --timeout")
         before, after = (parse(p.read_text()) for p in (args.before, args.after))
         seconds, low, high = compare(before, after, resume=args.resume)
         print(f"Display {before.display} -> {after.display}, HWP resumes {before.resumes} -> {after.resumes}")

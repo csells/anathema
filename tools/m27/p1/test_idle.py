@@ -1,7 +1,9 @@
 from dataclasses import replace
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 
-from idle import compare, parse
+from idle import check_timeout, compare, parse
 
 
 CAPTURE = """boot 12345678-0000-4000-a000-123456789abc
@@ -56,3 +58,22 @@ class IdleTests(unittest.TestCase):
                     CAPTURE.replace("20\n", "4294967296\n"), CAPTURE.replace("start 100", "start 102")]:
             with self.assertRaises(ValueError):
                 parse(bad)
+
+    def test_timeout_control(self):
+        with TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            for name in ("custom-before", "custom-after", "before"):
+                (d / name).write_text("AC Power:\n displaysleep 0\n sleep 0\n")
+            for name in ("enabled", "late-state"):
+                (d / name).write_text(" displaysleep 1\n sleep 2 (sleep prevented by .Display_boot)\n")
+            for name, t, display in [("awake", 100, 4), ("early", 176, 1), ("late", 246, 1),
+                                     ("restored", 260, 4)]:
+                text = CAPTURE.replace("start 100", f"start {t}").replace("finish 101", f"finish {t+1}")
+                (d / (name + ".txt")).write_text(text.replace("display 4", f"display {display}"))
+            self.assertEqual(check_timeout(d), (0, 68, 72))
+            for file in ("early.txt", "restored.txt", "enabled", "custom-after"):
+                old = (d / file).read_text()
+                (d / file).write_text(CAPTURE)
+                with self.assertRaises(ValueError):
+                    check_timeout(d)
+                (d / file).write_text(old)
