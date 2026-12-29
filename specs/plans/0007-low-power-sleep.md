@@ -57,6 +57,13 @@ A display going dark proves only a display transition.
   and reads the P1's 8197 Hz system counter on demand. The host parser
   accepted the physical machine's LPIT and skipped its separate CPU
   counter. See the [measurement procedure](../../tools/m27/p1/README.md#low-power-s0-measurements).
+- On AC with one-minute display and two-minute system timers the P1
+  reported display states 4, 2, 0 and 4 at 0, 76, 151 and 215 seconds.
+  The last sample followed restoration and a deliberate wake. The profiles
+  matched afterward. The system counter stayed at zero, kernel sleep and
+  wake timestamps were unchanged and no HWP resume occurred. Framebuffer
+  ticks advanced between samples. Check the rate during a held low state
+  separately. The display manager alone cannot establish panel power.
 - Platform sleep remains open. The current ACPI platform expert only
   implements S3 entry. Its S3 wake-device and RTC setup is skipped on
   this firmware. A working lid sensor alone cannot wake a suspended CPU.

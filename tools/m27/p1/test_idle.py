@@ -70,7 +70,17 @@ class IdleTests(unittest.TestCase):
                                      ("restored", 260, 4)]:
                 text = CAPTURE.replace("start 100", f"start {t}").replace("finish 101", f"finish {t+1}")
                 (d / (name + ".txt")).write_text(text.replace("display 4", f"display {display}"))
-            self.assertEqual(check_timeout(d), (0, 68, 72))
+            self.assertEqual(check_timeout(d), ((4, 1, 1, 4), (0, 68, 72)))
+            early = (d / "early.txt").read_text()
+            late = (d / "late.txt").read_text()
+            for first, second in [(2, 0), (2, 1), (1, 0), (0, 0), (3, 0), (2, 2), (0, 1)]:
+                (d / "early.txt").write_text(early.replace("display 1", f"display {first}"))
+                (d / "late.txt").write_text(late.replace("display 1", f"display {second}"))
+                if (first, second) in [(3, 0), (2, 2), (0, 1)]:
+                    with self.assertRaises(ValueError):
+                        check_timeout(d)
+                else:
+                    self.assertEqual(check_timeout(d), ((4, first, second, 4), (0, 68, 72)))
             for file in ("early.txt", "restored.txt", "enabled", "custom-after"):
                 old = (d / file).read_text()
                 (d / file).write_text(CAPTURE)

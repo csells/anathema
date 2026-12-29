@@ -209,9 +209,10 @@ these private files in the same directory.
 | `capture-idle.sh` while lit and past each timeout | `awake.txt`, `early.txt`, `late.txt` |
 | `capture-idle.sh` after restoring settings and waking the display | `restored.txt` |
 
-Check activity and preventers in the power log independently. A passed
-control means the display went off and came back while system sleep
-remained blocked.
+Check activity and preventers in the power log independently. The first
+timer sample can catch dimming at state 2. The second must reach 1 or 0
+without rising. Restoration must return to state 4. These samples measure
+the display manager only. Check physical panel power separately.
 
 ## Metal and loader evidence
 

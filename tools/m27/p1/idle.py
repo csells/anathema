@@ -89,14 +89,18 @@ def check_timeout(directory):
         parse((directory / (name + ".txt")).read_text())
         for name in ("awake", "early", "late", "restored")
     ]
-    if awake.source != "AC Power" or (awake.display, early.display, late.display, restored.display) != (4, 1, 1, 4):
-        raise ValueError("missing display-off or wake observation on AC")
+    states = (awake.display, early.display, late.display, restored.display)
+    # The first sample can catch dimming. Require a lower state by the
+    # second timeout and reject a rise before the deliberate wake.
+    if (awake.source != "AC Power" or states[0] != 4 or states[3] != 4
+            or not 0 <= late.display <= 1 or not late.display <= early.display <= 2):
+        raise ValueError("missing display power reduction or restoration on AC")
     if early.start - awake.finish <= 60 or late.start - awake.finish <= 120:
         raise ValueError("observations do not span the selected idle timers")
     compare(awake, early)
-    off = compare(early, late)
+    interval = compare(early, late)
     compare(late, restored)
-    return off
+    return states, interval
 
 
 if __name__ == "__main__":
@@ -110,9 +114,10 @@ if __name__ == "__main__":
         if args.timeout:
             if args.before or args.after or args.resume:
                 parser.error("--timeout takes only the control directory")
-            seconds, low, high = check_timeout(args.timeout)
-            print("AC timers restored. Display 4 -> 1 -> 1 -> 4. No kernel sleep/wake or HWP resume.")
-            print(f"Platform residency between off samples {seconds:.4f} s over {low} to {high} s")
+            states, (seconds, low, high) = check_timeout(args.timeout)
+            sequence = " -> ".join(map(str, states))
+            print(f"AC timers restored. Display {sequence}. No kernel sleep/wake or HWP resume.")
+            print(f"Platform residency between timer samples {seconds:.4f} s over {low} to {high} s")
             raise SystemExit(0)
         if not args.before or not args.after:
             parser.error("provide two snapshots or --timeout")
