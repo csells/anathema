@@ -91,6 +91,16 @@ A display going dark proves only a display transition.
   padded identifiers for the first ten CPU entries. The revised parser
   preserved those identifiers and returned 46 enabled targets in 120 rows.
   The loader, Metal and 16 HWP readbacks passed on this boot.
+- The integrated AC timeout run with the recognized panel, private
+  graphics change and firmware probe sampled states 4 → 2 → 0 → 4.
+  The framebuffer reached state 1, paused its timer, then returned to
+  state 2 on a deliberate wake. Ticks were 22521, 27057, 27057 and
+  27335. The middle reads were 71 seconds apart. The GPU timeout count
+  was already one and stayed there. Metal passed after wake. HWP and lid
+  resume counts, system residency and kernel timestamps stayed at zero.
+  Stored profiles matched byte for byte. The separate active-settings
+  snapshot before this run was missing from the archive. The independent
+  doze check passed. The earlier control has the complete timer record.
 
 ## Firmware requirements on the tested P1
 

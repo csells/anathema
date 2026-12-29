@@ -79,6 +79,7 @@ Newest first. One line per milestone, finding or fix, with the date. Link commit
 
 ### 2026-12-29
 
+- Integrated P1 AC timeout paused framebuffer refresh across two reads 71 seconds apart. Display wake and Metal passed, with one pre-existing GPU timeout and no increase. Saved profiles matched after restoration. System residency and resume counters stayed zero. See [0007](specs/plans/0007-low-power-sleep.md) for the capture limitation and remaining work.
 - P1 runtime inventory now passes after preserving expanded processor names. The 46 enabled targets include D3 for the GPU and both USB controllers. The lid reports GPE 23. No wake source was armed. Updated the loader diagnostic locally to distinguish an AML byte match from runtime S3 support. Hardware results still use the earlier EFI.
 - P1 display-only test with the private framebuffer update held the software refresh count constant for 12 seconds in doze, versus 734 ticks on the preceding build. Ticks resumed on wake. WindowServer and Metal passed with zero GPU timeouts. System sleep remains blocked.
 - P1 internal panel recognition changed `AppleClamshellCausesSleep` from No to Yes after login. Both the preceding polling build and the panel build passed the 16-CPU and Metal checks. The framebuffer still prevents system sleep. A physical cycle with this panel policy is outstanding.

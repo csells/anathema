@@ -89,6 +89,35 @@ def compare(a, b, *, resume=False):
     return delta / a.hz, short, long
 
 
+def check_doze(directory):
+    """Check the display driver alone, independent of what triggered doze."""
+    def read(name):
+        log = (directory / (name + ".txt")).read_text()
+
+        def one(pattern):
+            matches = re.findall(pattern, log, re.M)
+            if len(matches) != 1:
+                raise ValueError(f"missing or ambiguous framebuffer field in {name}")
+            return matches[0]
+
+        state = one(r"^XeGfxFB_PS ([12])$")
+        paused = one(r"^XeGfxVBLpaused (Yes|No)$")
+        ticks = one(r"^debug\.xeintelfb_vbl_state: on 1, switched \d+ times, (\d+) ticks,")
+        return parse(log), (state, paused), int(ticks)
+
+    samples, fb, ticks = zip(*(read(n) for n in ("awake", "early", "late", "restored")))
+    for a, b in zip(samples, samples[1:]):
+        compare(a, b)
+    on, off = ("2", "No"), ("1", "Yes")
+    if fb != (on, off, off, on) or samples[0].display != 4 or samples[3].display != 4:
+        raise ValueError("framebuffer did not doze and restore")
+    if not 0 <= samples[2].display <= 1 or samples[1].display > 2:
+        raise ValueError("display manager did not reduce power")
+    if not 0 < ticks[0] <= ticks[1] == ticks[2] < ticks[3]:
+        raise ValueError("refresh counter moved during doze, reset or failed to restart")
+    return ticks
+
+
 def check_timeout(directory):
     """Check the AC-only 1/2 minute timer control, including restoration."""
     def settings(file, display, system):
@@ -126,10 +155,17 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("before", type=Path, nargs="?")
     parser.add_argument("after", type=Path, nargs="?")
+    parser.add_argument("--doze", type=Path, help="directory of four framebuffer snapshots")
     parser.add_argument("--timeout", type=Path, help="directory of the AC display-only control")
     parser.add_argument("--resume", action="store_true", help="require a single fresh sleep and wake")
     args = parser.parse_args()
     try:
+        if args.doze:
+            if args.before or args.after or args.resume or args.timeout:
+                parser.error("--doze takes only the snapshot directory")
+            ticks = check_doze(args.doze)
+            print("Display doze only. Refresh ticks " + " -> ".join(map(str, ticks)))
+            raise SystemExit(0)
         if args.timeout:
             if args.before or args.after or args.resume:
                 parser.error("--timeout takes only the control directory")

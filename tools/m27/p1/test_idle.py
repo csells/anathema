@@ -3,7 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from idle import check_timeout, compare, minimum_residency_us, parse
+from idle import check_doze, check_timeout, compare, minimum_residency_us, parse
 
 
 CAPTURE = """boot 12345678-0000-4000-a000-123456789abc
@@ -95,9 +95,35 @@ class IdleTests(unittest.TestCase):
                         check_timeout(d)
                 else:
                     self.assertEqual(check_timeout(d), ((4, first, second, 4), (0, 68, 72)))
+            (d / "early.txt").write_text(early)
+            (d / "late.txt").write_text(late)
             for file in ("early.txt", "restored.txt", "enabled", "custom-after"):
                 old = (d / file).read_text()
                 (d / file).write_text(CAPTURE)
                 with self.assertRaises(ValueError):
                     check_timeout(d)
                 (d / file).write_text(old)
+
+    def test_framebuffer_doze(self):
+        with TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            for i, name in enumerate(("awake", "early", "late", "restored")):
+                text = CAPTURE.replace("start 100", f"start {100+20*i}").replace("finish 101", f"finish {101+20*i}")
+                if i in (1, 2):
+                    text = text.replace("display 4", "display 1")
+                    text += "XeGfxFB_PS 1\nXeGfxVBLpaused Yes\n"
+                else:
+                    text += "XeGfxFB_PS 2\nXeGfxVBLpaused No\n"
+                ticks = (100, 200, 200, 300)[i]
+                text += f"debug.xeintelfb_vbl_state: on 1, switched 1 times, {ticks} ticks, ...\n"
+                (d / (name + ".txt")).write_text(text)
+            self.assertEqual(check_doze(d), (100, 200, 200, 300))
+            for name, old, new in [("late", "200 ticks", "201 ticks"), ("early", "Yes", "No"),
+                                   ("late", "on 1,", "on 0,"), ("restored", "300 ticks", "200 ticks"),
+                                   ("early", "gpu_timeouts 0", "gpu_timeouts 1")]:
+                path = d / (name + ".txt")
+                text = path.read_text()
+                path.write_text(text.replace(old, new))
+                with self.assertRaises(ValueError):
+                    check_doze(d)
+                path.write_text(text)

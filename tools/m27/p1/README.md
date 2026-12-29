@@ -242,6 +242,13 @@ timer sample can catch dimming at state 2. The second must reach 1 or 0
 without rising. Restoration must return to state 4. These samples measure
 the display manager only. Check physical panel power separately.
 
+When the private driver exposes its pause property, use
+`python3 tools/m27/p1/idle.py --doze DIRECTORY` on the four snapshots
+to verify framebuffer state 2 → 1 → 1 → 2, the pause flag, a stable tick
+count while refresh remains requested during doze and renewed ticks after wake. This
+independent check makes no claim about timer settings or physical panel
+power. Keep the unmodified timer captures for `--timeout` too.
+
 ## Metal and loader evidence
 
 Run the probe in a logged-in GUI session. Preserve stdout, stderr, command
