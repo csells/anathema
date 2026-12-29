@@ -100,6 +100,40 @@ def check_metal(log):
         raise ValueError("expected 16 ordered, exact Metal frames and successful completion")
 
 
+def check_targets(log):
+    """Compare with the P1 firmware inventory. This cannot verify device states."""
+    def field(key):
+        rows = re.findall(r'^[ \t]*"' + re.escape(key) + r'"[ \t]*=[ \t]*(.+)$', log, re.M)
+        if len(rows) != 1:
+            raise ValueError(f"expected one {key} property")
+        return rows[0].strip()
+
+    for key, expected in (("Anathema target rows", "120"), ("Anathema targets valid", "Yes"),
+                          ("AnathemaLid wake GPE", "23"), ("AnathemaLid deepest S-state", "4"), ("AnathemaLid has PSW", "Yes")):
+        if field(key) != expected:
+            raise ValueError(f"P1 firmware baseline changed for {key}")
+    if '"Anathema rejected target index"' in log:
+        raise ValueError("rejected firmware constraint")
+    raw = field("Anathema device targets")
+    if not raw.startswith("{") or not raw.endswith("}"):
+        raise ValueError("expected a single unwrapped device target dictionary")
+    actual = {}
+    for item in raw[1:-1].split(","):
+        match = re.fullmatch(r'"\\_SB\.([^"]+)"="([^"]+)"', item.strip())
+        if not match or match[1] in actual:
+            raise ValueError("malformed or duplicate firmware target")
+        actual[match[1]] = match[2]
+    # PEPD concatenates an integer for the first ten processor names.
+    expected = {f"PR0{i:016d}" if i < 10 else f"PR{i}": "D0" for i in range(22)}
+    for device in ("HDAS", "HECI", *(f"RP{i:02d}" for i in range(1, 12))):
+        expected["PC00." + device] = "D0/0x81"
+    for device in "GFX0 GNA0 I2C0 I2C1 I2C4 RP12 TDM0 TRP0 TRP1 TXHC XHCI".split():
+        expected["PC00." + device] = "D3"
+    if actual != expected:
+        raise ValueError("P1 firmware device constraints changed")
+    return len(actual)
+
+
 def check_s3_platform(log):
     """Check prerequisites only. A raw AML name can be inside a false conditional."""
     def field(key, pattern):
@@ -136,6 +170,7 @@ def check_power(log, previous=None):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("boot", type=Path)
+    parser.add_argument("--targets", type=Path, help="P1 low-power and lid firmware properties")
     parser.add_argument("--metal", type=Path)
     parser.add_argument("--s3-platform", type=Path, help="check ACPI prerequisites before an S3 test")
     parser.add_argument("--power", type=Path, help="HWP ioreg capture before sleep")
@@ -168,6 +203,9 @@ if __name__ == "__main__":
                     print(f"First closed and reopened samples were {delta} s apart")
                 print("One lid cycle observed. System sleep requires separate evidence.")
         print("P1 loader records match")
+        if args.targets:
+            count = check_targets(args.targets.read_text())
+            print(f"{count} firmware targets and lid wake descriptor match. Device power and wake remain unverified.")
         if args.metal:
             check_metal(args.metal.read_text())
             print("Metal readback matches all 2,097,152 pixels")

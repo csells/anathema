@@ -79,6 +79,9 @@ Newest first. One line per milestone, finding or fix, with the date. Link commit
 
 ### 2026-12-29
 
+- P1 runtime inventory now passes after preserving expanded processor names. The 46 enabled targets include D3 for the GPU and both USB controllers. The lid reports GPE 23. No wake source was armed. Updated the loader diagnostic locally to distinguish an AML byte match from runtime S3 support. Hardware results still use the earlier EFI.
+- P1 display-only test with the private framebuffer update held the software refresh count constant for 12 seconds in doze, versus 734 ticks on the preceding build. Ticks resumed on wake. WindowServer and Metal passed with zero GPU timeouts. System sleep remains blocked.
+- P1 internal panel recognition changed `AppleClamshellCausesSleep` from No to Yes after login. Both the preceding polling build and the panel build passed the 16-CPU and Metal checks. The framebuffer still prevents system sleep. A physical cycle with this panel policy is outstanding.
 - Added opt-in P1 device power target and lid wake descriptor reporting. Both builds and the host checks passed. The probe leaves wake arming and system entry disabled.
 - P1 AC timeout control on the metrics build reached display states 4 → 2 → 0 → 4 with the power profiles restored. No kernel sleep, HWP resume, platform residency or GPU timeout was recorded. WindowServer survived and the Metal check passed.
 - P1 lid policy delivered both physical changes to macOS. The root clamshell state followed them. The display manager stayed at 4, kernel sleep and wake times stayed at zero, and the Metal check passed with zero GPU timeouts. The generic AppleDisplay match prompted a separate opt-in internal panel test.

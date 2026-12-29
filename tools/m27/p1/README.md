@@ -176,14 +176,27 @@ Capture `ioreg -r -c AnathemaLowPower -l -w0` and the AnathemaLid
 service on the same boot. On this P1 the Intel interface advertises
 function 1. Expect `Anathema targets valid` and a nonempty
 `Anathema device targets` dictionary. Compare the enabled paths with
-the ACPI namespace and the owning drivers. Each value gives a firmware
+the ACPI namespace and the owning drivers. PEPD uses expanded processor
+identifiers for the first ten CPUs. Keep those labels verbatim when
+comparing against the captured inventory. Each value gives a firmware
 requirement. A missing or malformed list leaves device readiness unknown.
 The optional function byte is preserved in `D0/0x81`.
 
 The lid reports its wake GPE, deepest S-state from the two-element
 `_PRW` and whether `_PSW` exists. These reads neither arm a wake event
 nor establish low-power S0 wake. Verify interrupt routing, actual wake
-delivery and restoration independently.
+delivery and restoration independently. To compare the inventory and
+lid descriptor against this P1 configuration, combine the two unwrapped
+captures in one file. The checker requires the same 46 enabled targets
+out of 120 rows. Investigate differences on another firmware revision.
+
+```sh
+{
+  ioreg -r -c AnathemaLowPower -l -w0
+  ioreg -r -c AnathemaLid -l -w0
+} > targets.txt
+python3 tools/m27/p1/verify.py boot.log --lid-mode policy --lid lid.txt --targets targets.txt
+```
 
 Run `capture-idle.sh` locally on the P1 before and after each interval.
 Leave a full second on each side of the sleep and wake timestamps.

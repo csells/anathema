@@ -1,6 +1,6 @@
 import unittest
 
-from verify import check_boot, check_metal, check_power, check_s3_platform
+from verify import check_boot, check_metal, check_power, check_s3_platform, check_targets
 
 
 SPLITS = "xhci: 64-bit register splits: 14 writes, 17 reads"
@@ -22,6 +22,27 @@ S3 = '''  |   "AnathemaACPI S3 firmware" = "AE_OK"
 
 
 class EvidenceTests(unittest.TestCase):
+    def test_firmware_inventory(self):
+        rows = [f'"\\_SB.PR{i:017}"="D0"' for i in range(10)]
+        rows += [f'"\\_SB.PR{i}"="D0"' for i in range(10, 22)]
+        for name in "GFX0 XHCI TXHC I2C0 I2C1 I2C4 GNA0 RP12 TRP0 TRP1 TDM0".split():
+            rows.append(f'"\\_SB.PC00.{name}"="D3"')
+        for name in ["HDAS", "HECI"] + [f"RP{i:02d}" for i in range(1, 12)]:
+            rows.append(f'"\\_SB.PC00.{name}"="D0/0x81"')
+        capture = """
+"Anathema target rows" = 120
+"Anathema targets valid" = Yes
+"AnathemaLid wake GPE" = 23
+"AnathemaLid deepest S-state" = 4
+"AnathemaLid has PSW" = Yes
+"Anathema device targets" = {""" + ",".join(rows) + "}"
+        self.assertEqual(check_targets(capture), 46)
+        for bad in [capture.replace("= Yes", "= No"), capture.replace("23", "24"),
+                    capture.replace("D3", "D0", 1), capture.replace("XHCI", "TXHC"),
+                    capture.replace(rows[0] + ",", ""), capture + '\n"Anathema rejected target index" = 0']:
+            with self.assertRaises(ValueError):
+                check_targets(bad)
+
     def test_one_boot(self):
         check_boot(BOOT)
         with self.assertRaisesRegex(ValueError, "multiple"):

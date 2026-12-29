@@ -52,7 +52,16 @@ A display going dark proves only a display transition.
   on reopening. The kernel sleep and wake timestamps and HWP resumes
   stayed at zero. The panel matched AppleDisplay, the root reported
   `AppleClamshellCausesSleep = No`, and the framebuffer still prevented
-  system sleep. Check the built-in panel match separately.
+  system sleep.
+- After adding power callbacks the awake lid service showed active
+  polling and zero resumes. With only internal display recognition
+  enabled on the next boot, the P1 panel matched AnathemaInternalDisplay
+  under the same framebuffer. The root domain changed
+  `AppleClamshellCausesSleep` from No to Yes. Both boots passed the
+  unmasked loader, 16 HWP readbacks and 16 exact Metal frames. The
+  framebuffer retained the system sleep guard. The physical cycle above
+  predates this change. Test a close and reopen on the recognized panel
+  before drawing conclusions about lid-triggered power changes.
 - The opt-in low-power probe checks the Intel and Microsoft function masks
   and reads the P1's 8197 Hz system counter on demand. The host parser
   accepted the physical machine's LPIT and skipped its separate CPU
@@ -62,19 +71,45 @@ A display going dark proves only a display transition.
   The last sample followed restoration and a deliberate wake. The profiles
   matched afterward. The system counter stayed at zero, kernel sleep and
   wake timestamps were unchanged and no HWP resume occurred. Framebuffer
-  ticks advanced between samples. Check the rate during a held low state
-  separately. The display manager alone cannot establish panel power.
+  ticks advanced between samples. The display manager alone cannot
+  establish panel power.
+- A separate display-only test held both the framebuffer and display
+  manager at state 1. The software refresh count rose by 734 over a
+  nominal 12 seconds. With only the private graphics timer changed,
+  the count held at 8333 for 12 seconds and rose to 8544 then 8674 after
+  wake. WindowServer survived, GPU timeouts stayed at zero and Metal
+  passed again. This removes a periodic callback. It does not stop or
+  measure hardware scanout, establish DMA quiescence or prove system
+  sleep. Kernel sleep and wake timestamps stayed at zero.
 - The metrics build now reports enabled device constraints on the P1
   and the lid wake descriptor. The firmware table associates the lid with
-  GPE 0x17 and uses a separate EC query event at 0x6e. Verify the runtime
-  descriptor and path to the interrupt handler. Polling while awake
-  cannot verify wake delivery. The probe leaves wake masks and device
-  power states unchanged.
-- Platform sleep remains open. The current ACPI platform expert only
-  implements S3 entry. Its S3 wake-device and RTC setup is skipped on
-  this firmware. A working lid sensor alone cannot wake a suspended CPU.
-  Integrate a low-power S0 path with independent wake handling before
-  advertising system sleep to IOPM.
+  GPE 0x17 and uses a separate EC query event at 0x6e. The live lid
+  returned GPE 23 (0x17), deepest S-state 4 and a present `_PSW`.
+  This describes a possible wake source. The probe leaves wake masks and
+  device power states unchanged. Polling while awake cannot verify wake delivery.
+- The first target parser rejected the firmware inventory. ACPICA uses
+  padded identifiers for the first ten CPU entries. The revised parser
+  preserved those identifiers and returned 46 enabled targets in 120 rows.
+  The loader, Metal and 16 HWP readbacks passed on this boot.
+
+## Firmware requirements on the tested P1
+
+| Reported target | Enabled descriptors | What to verify |
+|---|---|---|
+| D0 | 22 processor entries | Reconcile firmware enumeration with the 16 online CPUs and the idle path. |
+| D0 with function byte 0x81 | HDAS, HECI and RP01 through RP11 | Check each device owner and the required function state. |
+| D3 | GFX0, GNA0, I2C0, I2C1, I2C4, RP12, TDM0, TRP0, TRP1, TXHC and XHCI | Drain work and verify power-down, wake routing and restoration for each active device. |
+
+The table describes entry requirements. No device state transition was
+measured by reading this inventory. The wired recovery adapter and test
+keyboard share XHCI. Confirm independent recovery and restore that path
+before relying on USB for any wake test.
+
+**Platform sleep remains open.** The current ACPI platform expert only
+implements S3 entry. Its S3 wake-device and RTC setup is skipped on
+this firmware. A working lid sensor alone cannot wake a suspended CPU.
+Integrate a low-power S0 path with independent wake handling before
+advertising system sleep to IOPM.
 
 ## Implementation and validation sequence
 
