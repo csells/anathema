@@ -64,6 +64,12 @@ A display going dark proves only a display transition.
   wake timestamps were unchanged and no HWP resume occurred. Framebuffer
   ticks advanced between samples. Check the rate during a held low state
   separately. The display manager alone cannot establish panel power.
+- The metrics build now reports enabled device constraints on the P1
+  and the lid wake descriptor. The firmware table associates the lid with
+  GPE 0x17 and uses a separate EC query event at 0x6e. Verify the runtime
+  descriptor and path to the interrupt handler. Polling while awake
+  cannot verify wake delivery. The probe leaves wake masks and device
+  power states unchanged.
 - Platform sleep remains open. The current ACPI platform expert only
   implements S3 entry. Its S3 wake-device and RTC setup is skipped on
   this firmware. A working lid sensor alone cannot wake a suspended CPU.

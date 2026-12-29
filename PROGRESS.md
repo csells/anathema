@@ -79,6 +79,7 @@ Newest first. One line per milestone, finding or fix, with the date. Link commit
 
 ### 2026-12-29
 
+- Added opt-in P1 device power target and lid wake descriptor reporting. Both builds and the host checks passed. The probe leaves wake arming and system entry disabled.
 - P1 AC timeout control on the metrics build reached display states 4 → 2 → 0 → 4 with the power profiles restored. No kernel sleep, HWP resume, platform residency or GPU timeout was recorded. WindowServer survived and the Metal check passed.
 - P1 lid policy delivered both physical changes to macOS. The root clamshell state followed them. The display manager stayed at 4, kernel sleep and wake times stayed at zero, and the Metal check passed with zero GPU timeouts. The generic AppleDisplay match prompted a separate opt-in internal panel test.
 - [P1 sleep](specs/plans/0007-low-power-sleep.md) — the reporting-only lid build booted with and without the forced-open marker. On the unmasked boot a physical close and reopen produced one event each with no sensor errors. The desktop, 16 HWP readbacks and 16 exact Metal frames passed. One earlier GPU timeout did not increase during the cycle or the repeat Metal probe. Added separate platform-residency checks and power-aware polling. System suspend is still unverified.

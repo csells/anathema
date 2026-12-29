@@ -75,12 +75,14 @@ class LidTests(unittest.TestCase):
                 module.configure(path, mode)
                 personalities = plistlib.loads(path.read_bytes())["IOKitPersonalities"]
                 self.assertEqual(set(personalities), {"AnathemaEC", "AnathemaLid"})
+                self.assertNotIn("AnathemaLidWakeInfo", personalities["AnathemaLid"])
                 self.assertIs(personalities["AnathemaLid"]["AnathemaLidObserveOnly"], mode == "observe")
             path.write_bytes(original)
             module.configure(path, "observe", metrics=True, battery=True)
             entries = plistlib.loads(path.read_bytes())["IOKitPersonalities"]
             self.assertEqual(set(entries), {"AnathemaLid", "AnathemaEC", "AnathemaLowPower", "AnathemaBattery"})
             self.assertEqual(entries["AnathemaLowPower"]["IONameMatch"], "INT33A1")
+            self.assertTrue(entries["AnathemaLid"]["AnathemaLidWakeInfo"])
             self.assertNotIn("AnathemaInternalDisplay", entries)
             path.write_bytes(original)
             module.configure(path, "policy", metrics=True, internal_panel=True)

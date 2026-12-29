@@ -16,6 +16,7 @@ def configure(path, mode, *, metrics=False, battery=False, internal_panel=False)
         selected[name] = entries[name]
     selected["AnathemaLid"]["AnathemaLidObserveOnly"] = mode == "observe"
     if metrics:
+        selected["AnathemaLid"]["AnathemaLidWakeInfo"] = True
         selected["AnathemaLowPower"] = {
             "CFBundleIdentifier": plist["CFBundleIdentifier"],
             "IOClass": "AnathemaLowPower",

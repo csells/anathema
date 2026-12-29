@@ -172,6 +172,19 @@ firmware support bit for the system counter. On a later boot,
 `M27_LID_BATTERY=1` adds the existing battery driver. Verify the AC source
 and remaining capacity before any battery test.
 
+Capture `ioreg -r -c AnathemaLowPower -l -w0` and the AnathemaLid
+service on the same boot. On this P1 the Intel interface advertises
+function 1. Expect `Anathema targets valid` and a nonempty
+`Anathema device targets` dictionary. Compare the enabled paths with
+the ACPI namespace and the owning drivers. Each value gives a firmware
+requirement. A missing or malformed list leaves device readiness unknown.
+The optional function byte is preserved in `D0/0x81`.
+
+The lid reports its wake GPE, deepest S-state from the two-element
+`_PRW` and whether `_PSW` exists. These reads neither arm a wake event
+nor establish low-power S0 wake. Verify interrupt routing, actual wake
+delivery and restoration independently.
+
 Run `capture-idle.sh` locally on the P1 before and after each interval.
 Keep captures private. Use a separate host to compare them with Python.
 
