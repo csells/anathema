@@ -23,7 +23,11 @@ def check_boot(log, *, sensor=False):
         one(f"xhci 00:{controller}.0: ", r"8 msi vector\(s\)")
     one("patches left out: ", "none")
     if sensor:
-        if "xlidopen" in log:
+        # Some captures prepend the ESP inspection to the raw loader log.
+        records = lines
+        if re.fullmatch(r"ESP=disk[0-9]+s[0-9]+ xkc=[0-9a-f]{12} xlidopen=ABSENT", lines[0]):
+            records = lines[1:]
+        if any("xlidopen" in line.lower() for line in records):
             raise ValueError("lid sensor masked by xlidopen")
     else:
         one("acpi: xlidopen: ", r"1 _LID method\(s\) set to Return\(One\) at dsdt=0x[0-9a-f]+ "

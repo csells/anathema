@@ -23,7 +23,13 @@ class LidTests(unittest.TestCase):
         self.assertEqual(check_lid(LID, real=False, observing=True), (False, 0, 0))
         with self.assertRaisesRegex(ValueError, "masked"):
             check_boot(BOOT, sensor=True)
-        check_boot("\n".join(s for s in BOOT.splitlines() if "xlidopen" not in s), sensor=True)
+        real = "\n".join(s for s in BOOT.splitlines() if "xlidopen" not in s)
+        header = "ESP=disk1s1 xkc=0123456789ab xlidopen=ABSENT\n"
+        check_boot(real, sensor=True)
+        check_boot(header + real, sensor=True)
+        for bad in [header + BOOT, header * 2 + real, header.replace("ABSENT", "PRESENT") + real]:
+            with self.assertRaisesRegex(ValueError, "masked"):
+                check_boot(bad, sensor=True)
 
     def test_unconfirmed_or_wrong_mode(self):
         for bad in [LID, LID + LID + EC, LID + EC.replace("Yes", "No"),

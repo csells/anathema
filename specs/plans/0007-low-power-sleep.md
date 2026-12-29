@@ -29,6 +29,27 @@ A display going dark proves only a display transition.
   display wakes passed on the console build. No system wake was verified.
   Leave the guard intact until a driver owns power-down and restoration.
 
+## Implementation status
+
+- A staged build now selects the lid and EC independently of the rest of
+  the laptop drivers. Observation mode suppresses power notifications.
+  Policy mode delivers confirmed changes to the root domain. Failed reads
+  and one-off changes cannot trigger sleep. The drivers stop polling on a
+  power-down callback and refresh readings on resume.
+- The P1 booted the observer first with the lid override, then without it.
+  The embedded controller reported a successful read, the unmasked lid
+  reported open, and the internal display and desktop remained available.
+  Both boots passed 16 CPU readbacks and all 16 Metal frames.
+- The opt-in low-power probe checks the Intel and Microsoft function masks
+  and reads the P1's 8197 Hz system counter on demand. The host parser
+  accepted the physical machine's LPIT and skipped its separate CPU
+  counter. See the [measurement procedure](../../tools/m27/p1/README.md#low-power-s0-measurements).
+- Platform sleep remains open. The current ACPI platform expert only
+  implements S3 entry. Its S3 wake-device and RTC setup is skipped on
+  this firmware. A working lid sensor alone cannot wake a suspended CPU.
+  Integrate a low-power S0 path with independent wake handling before
+  advertising system sleep to IOPM.
+
 ## Implementation and validation sequence
 
 1. **Observe the unmodified lid.** Load the EC and lid services with a
