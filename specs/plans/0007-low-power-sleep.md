@@ -121,6 +121,30 @@ this firmware. A working lid sensor alone cannot wake a suspended CPU.
 Integrate a low-power S0 path with independent wake handling before
 advertising system sleep to IOPM.
 
+### Device dependencies for the wake test
+
+Fedora enumeration identified these device paths. Capture each device’s
+state before sleep. Verify the parent controller or bridge has returned
+before its children resume transfers.
+
+- [Input](0005-trackpad-i2c-hid-lynx.md) uses `I2C0.TPD0` for the Sensel
+  trackpad and `I2C1.TPL1` for the ELAN device. Verify polling and
+  interrupts stop before power loss. On wake require fresh reports
+  from each supported device and physical pointer and button input.
+- [Audio](0006-audio-alc287-tas2781-lynx.md) spans two power domains.
+  The Realtek ALC287 uses HDA, while its two TAS2781 amplifiers share
+  `I2C4.TAS` at 0x38 and 0x3f. The HDA function requirement alone cannot
+  verify speaker recovery. AnathemaTAS registers for power callbacks
+  only after successful firmware setup. Record the waiting-for-firmware
+  state separately. Once operational, check mute before I2C4 power loss
+  and restore both amplifiers before resuming playback.
+- [Wi-Fi](0004-wifi-intel-be200-lynx.md) is the BE200 at `RP08.PXSX`.
+  The D0 requirement with function byte 0x81 applies to the upstream
+  RP08 bridge. The inventory has no separate entry for the endpoint.
+  Check bridge and PCIe link recovery first, then card firmware health,
+  scanning, association and traffic. Compare against a working connection
+  on the same build before claiming reconnect.
+
 ## Implementation and validation sequence
 
 1. **Observe the unmodified lid.** Load the EC and lid services with a
