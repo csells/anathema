@@ -81,8 +81,13 @@ P1_XKC=stick/xkc.bin P1_XCP3=stick/xcp3.bin \
    with consent. The internal microphones use the Intel DSP.
 7. Repeat the display checks during sustained motion, after five display
    sleep cycles and after a scheduled system wake. Record GPU timeout deltas,
-   process continuity, frame times and wake evidence. A full wake alone
-   does not identify the ACPI sleep state.
+   process continuity, frame times and wake evidence. Check the system sleep
+   preventers in `pmset -g` both awake and with the display asleep. Match
+   the named service to its registry class and power state. On this P1,
+   `.Display_boot` remained listed in both cases. Preserve the power guard.
+   Check the sleep count and paired sleep and wake events in `pmset -g log`
+   alongside the HWP resume count. A scheduled wake alone does not prove
+   the system slept or identify an ACPI sleep state.
 
 ## Metal and loader evidence
 
