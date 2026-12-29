@@ -50,8 +50,10 @@ P1_XKC=stick/xkc.bin P1_XCP3=stick/xcp3.bin \
    parent PCI controller for each device. To demonstrate both controllers,
    exercise a device on each.
 2. Rebuild the same collection with the new linker. Retest after enabling
-   `M27_HWP=1` in portable step 70. Check all 16 processors accepted the
-   request. Verify again after sleep. Report throughput, clocks, temperatures
+   `M27_HWP=1` in portable step 70. Read `ioreg -r -c AnathemaHWP -l`.
+   Compare `AnathemaHWP boot CPUs` and `AnathemaHWP readbacks` with the 16
+   online CPUs. Require an increase in `AnathemaHWP resumes` after system
+   sleep before counting the readbacks as a new measurement. Report throughput, clocks, temperatures
    and battery drain separately.
 3. On a muxless machine whose display uses the VGA controller, portable step
    70 supports `M27_NODGPUFB=1` to restrict the framebuffer match. The

@@ -81,6 +81,8 @@ Newest first. One line per milestone, finding or fix, with the date. Link commit
 
 - [ThinkPad P1 Gen 7 validation](tools/m27/p1/README.md) on 27.3 (26C62, KDK 26C60). The rebuilt loader (08dbf625) on the prior local collection (3e7b34dd) logged one lid change, 22 MADT conversions and 14 xHCI writes / 17 reads split. Keyboard and Ethernet used 00:14.0. Both controllers initialized. The Metal draw test read back 16 exact frames with no new GPU timeouts.
 - The private system has security exceptions. They include skipped MDS/TAA setup, `ipc_control_port_options=0` and a Mesa shader-cache UID exception. Earlier experiments also reported changes to keystore session UID and ACM enrollment checks. Their presence on the current boot needs independent confirmation. These tests used the original IOAcceleratorFamily2 surface checks.
+- The P1 booted the same 112 kexts with the new linker. Both linkers produced identical output. Plist size fell from 508468 to 442404 bytes. Finder, USB keyboard, wired Ethernet and 16 exact Metal frames passed without a GPU timeout.
+- The P1 passed the driver host suite on native x86-64 Fedora with Clang and Python cryptography. The branch-built power driver booted and an efficiency core boosted under load. Added per-pass HWP readback counts because one core cannot establish acceptance across all CPUs.
 - Fedora identified the BE200 and two digital microphones on the Intel DSP. Replaying the ALC287 codec selects the external microphone. Internal microphone capture needs a DSP path.
 
 - ThinkPad P1 Gen 7, Core Ultra 7 165H, 26C62 with local builds. All 16 active processors accepted the Intel HWP request. Efficiency-core throughput improved under load. Clock rates and battery life still need direct measurements.
