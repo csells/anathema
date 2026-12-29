@@ -4,7 +4,7 @@ from pathlib import Path
 import plistlib
 
 
-def configure(path, mode, *, metrics=False, battery=False):
+def configure(path, mode, *, metrics=False, battery=False, internal_panel=False):
     if mode not in ("observe", "policy"):
         raise ValueError("expected observe or policy")
     plist = plistlib.loads(path.read_bytes())
@@ -23,6 +23,15 @@ def configure(path, mode, *, metrics=False, battery=False):
             "IOProviderClass": "IOACPIPlatformDevice",
             "IOMatchCategory": "AnathemaLowPower",
         }
+    if internal_panel:
+        # Prefer the native AppleBacklightDisplay (3000) whenever it matches.
+        # The generic AppleDisplay has score 2000.
+        selected["AnathemaInternalDisplay"] = {
+            "CFBundleIdentifier": plist["CFBundleIdentifier"],
+            "IOClass": "AnathemaInternalDisplay",
+            "IOProbeScore": 2500,
+            "IOProviderClass": "IODisplayConnect",
+        }
     if battery:
         selected["AnathemaBattery"] = entries["AnathemaBattery"]
     plist["IOKitPersonalities"] = selected
@@ -35,5 +44,6 @@ if __name__ == "__main__":
     parser.add_argument("mode", choices=["observe", "policy"])
     parser.add_argument("--metrics", action="store_true")
     parser.add_argument("--battery", action="store_true")
+    parser.add_argument("--internal-panel", action="store_true")
     args = parser.parse_args()
-    configure(args.plist, args.mode, metrics=args.metrics, battery=args.battery)
+    configure(args.plist, args.mode, metrics=args.metrics, battery=args.battery, internal_panel=args.internal_panel)

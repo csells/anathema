@@ -151,6 +151,17 @@ Check the independent root-domain events and display state. Even matching
 lid counters do not establish system suspend. Follow
 [plan 0007](../../../specs/plans/0007-low-power-sleep.md) for the remaining checks.
 
+### Internal display identification
+
+For a separate comparison add `M27_LID_PANEL=1` to a staged policy build.
+It selects an `IOBacklightDisplay` subclass on connection zero of the
+tested boot framebuffer with the exact P1 panel model, dimensions and
+valid EDID. It leaves the higher-scoring native AppleBacklightDisplay
+first and keeps the generic display fallback. It provides no brightness
+handler. Verify the IOService chain and the root clamshell properties on
+a healthy desktop before trying one lid cycle. Capture the display power
+state throughout. Keep the existing system sleep preventers in place.
+
 ## Low-power S0 measurements
 
 Add `M27_LPS0_METRICS=1` to the staged lid build for a separate boot.

@@ -45,6 +45,14 @@ A display going dark proves only a display transition.
   were 18 seconds apart. The desktop was visible on reopening. The GPU
   timeout counter had already advanced once while open and held at one
   through the cycle and the subsequent Metal probe.
+- On a second boot the policy driver delivered both physical lid changes
+  to macOS. The root clamshell state followed the sensor. Display power
+  stayed at 4 across all 347 samples, including the closed interval.
+  WindowServer survived with zero GPU timeouts and the desktop visible
+  on reopening. The kernel sleep and wake timestamps and HWP resumes
+  stayed at zero. The panel matched AppleDisplay, the root reported
+  `AppleClamshellCausesSleep = No`, and the framebuffer still prevented
+  system sleep. Check the built-in panel match separately.
 - The opt-in low-power probe checks the Intel and Microsoft function masks
   and reads the P1's 8197 Hz system counter on demand. The host parser
   accepted the physical machine's LPIT and skipped its separate CPU

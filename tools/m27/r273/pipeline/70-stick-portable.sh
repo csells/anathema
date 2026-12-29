@@ -448,6 +448,7 @@ if [ "${M27_LID:-0}" != 0 ]; then
   kext_build AnathemaPlatform
   lid_options=("$M27_LID")
   if [ "${M27_LPS0_METRICS:-0}" = 1 ]; then lid_options+=(--metrics); fi
+  if [ "${M27_LID_PANEL:-0}" = 1 ]; then lid_options+=(--internal-panel); fi
   if [ "${M27_LID_BATTERY:-0}" = 1 ]; then lid_options+=(--battery); fi
   python3 -I "$P/lid-config.py" "$S/ext_ana/AnathemaPlatform.kext/Contents/Info.plist" "${lid_options[@]}"
   LAPTOP_ROOTS="$LAPTOP_ROOTS net.summyt.anathema.platform"

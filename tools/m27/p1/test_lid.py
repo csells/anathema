@@ -81,5 +81,14 @@ class LidTests(unittest.TestCase):
             entries = plistlib.loads(path.read_bytes())["IOKitPersonalities"]
             self.assertEqual(set(entries), {"AnathemaLid", "AnathemaEC", "AnathemaLowPower", "AnathemaBattery"})
             self.assertEqual(entries["AnathemaLowPower"]["IONameMatch"], "INT33A1")
+            self.assertNotIn("AnathemaInternalDisplay", entries)
+            path.write_bytes(original)
+            module.configure(path, "policy", metrics=True, internal_panel=True)
+            entries = plistlib.loads(path.read_bytes())["IOKitPersonalities"]
+            self.assertNotIn("AnathemaPanel", entries)
+            self.assertNotIn("AnathemaBattery", entries)
+            panel = entries["AnathemaInternalDisplay"]
+            self.assertEqual(panel["IOProviderClass"], "IODisplayConnect")
+            self.assertTrue(2000 < panel["IOProbeScore"] < 3000)
             with self.assertRaises(ValueError):
                 module.configure(path, "other")
