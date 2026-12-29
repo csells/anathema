@@ -30,6 +30,17 @@ loss of input, recovery, networking or desktop. Compare the two linkers using
 identical inputs, check unresolved symbols and their callers against the
 baseline, and keep the plist at or below 516096 bytes.
 
+Run the following preflight on each private collection and its matching
+`xcp3.bin`. It checks the header and sandbox table boundary, the loader's
+AMFI and sandbox pairing checks, and the USB patch counts and second pass
+in memory. `P1_XKC` also accepts a colon-separated list for the same
+`P1_XCP3`.
+
+```sh
+P1_XKC=stick/xkc.bin P1_XCP3=stick/xcp3.bin \
+  cargo test -p anathema-xboot --test p1_collection -- --ignored --nocapture
+```
+
 ## Hardware sequence
 
 1. Verify the EFI alone first. The P1 used the optional `xnosmt` and
