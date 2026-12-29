@@ -79,15 +79,36 @@ P1_XKC=stick/xkc.bin P1_XCP3=stick/xcp3.bin \
 6. For `M27_HDA=1`, inspect the ALC287 routes and TAS state. Verify headphone
    and speaker output separately at low volume. Test the external microphone
    with consent. The internal microphones use the Intel DSP.
-7. Repeat the display checks during sustained motion, after five display
-   sleep cycles and after a scheduled system wake. Record GPU timeout deltas,
-   process continuity, frame times and wake evidence. Check the system sleep
-   preventers in `pmset -g` both awake and with the display asleep. Match
-   the named service to its registry class and power state. On this P1,
-   `.Display_boot` remained listed in both cases. Preserve the power guard.
-   Check the sleep count and paired sleep and wake events in `pmset -g log`
-   alongside the HWP resume count. A scheduled wake alone does not prove
-   the system slept or identify an ACPI sleep state.
+7. Repeat the display checks during sustained motion and after five display
+   sleep cycles. Record GPU timeout deltas, process continuity, frame times
+   and the display power states. Check system sleep separately.
+
+## System sleep prerequisites
+
+The loader scans AML for the name `_S3`. The P1 firmware puts the definition
+inside a conditional. Check the result after ACPICA evaluates the namespace.
+Run the following commands on the same boot as the saved loader log.
+
+```sh
+ioreg -r -c AnathemaPlatform -l -w0 | grep '"AnathemaACPI ' > platform.txt
+python3 tools/m27/p1/verify.py boot.log --s3-platform platform.txt
+```
+
+`AE_NOT_FOUND` means the running namespace did not supply the S3 sleep
+types. Stop the S3 test if the firmware or loader check fails. The separate
+low power S0 flag describes another capability. It cannot establish S3.
+
+Even with a prepared platform, check the system sleep preventers in
+`pmset -g` both awake and with the display asleep. Match the named service
+to its registry class and power state. On this P1, `.Display_boot` remained
+listed in both cases. Preserve the power guard.
+
+On a supported configuration with no blockers, verify recovery and schedule
+a wake before requesting sleep. Check the sleep count and paired sleep and
+wake events in `pmset -g log` alongside the HWP resume count. Retest the
+display, keyboard, wired traffic and Metal. Require separate ACPI entry
+and resume evidence before calling it S3. A scheduled wake alone does not
+establish sleep.
 
 ## Metal and loader evidence
 

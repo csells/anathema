@@ -1,6 +1,6 @@
 import unittest
 
-from verify import check_boot, check_metal, check_power
+from verify import check_boot, check_metal, check_power, check_s3_platform
 
 
 SPLITS = "xhci: 64-bit register splits: 14 writes, 17 reads"
@@ -15,6 +15,10 @@ nosmt: keeps APIC IDs {list(range(16))} and turns off {list(range(16, 22))}
 FRAMES = ["device=Intel Meteor Lake Xe-LPG registry=abc"]
 FRAMES += [f"frame={i:02d} mismatches=0 of 131072" for i in range(16)]
 FRAMES += ["PASS readback only. Compare the independently observed display with the IDs."]
+S3 = '''  |   "AnathemaACPI S3 firmware" = "AE_OK"
+  |   "AnathemaACPI S3 prepared" = Yes
+  |   "AnathemaACPI low power S0" = No
+'''
 
 
 class EvidenceTests(unittest.TestCase):
@@ -43,6 +47,22 @@ class EvidenceTests(unittest.TestCase):
                 check_metal("\n".join(lines))
         with self.assertRaises(ValueError):
             check_metal("\n".join(FRAMES).replace("mismatches=0", "mismatches=1", 1))
+
+    def test_s3_needs_evaluated_firmware_and_loader(self):
+        self.assertEqual(check_s3_platform(S3), "No")
+        # Low power S0 is a separate capability, not the result of evaluating _S3.
+        self.assertEqual(check_s3_platform(S3.replace("No", "Yes")), "Yes")
+        missing = S3.replace("AE_OK", "AE_NOT_FOUND").replace("Yes", "No")
+        for bad in [missing, S3.replace("Yes", "No"), S3.replace("AE_OK", "no FACS")]:
+            with self.assertRaisesRegex(ValueError, "platform unavailable"):
+                check_s3_platform(bad)
+
+    def test_s3_rejects_ambiguous_evidence(self):
+        for bad in [S3 * 2, S3.replace("Yes", "Yes?"), S3.replace("AE_OK", ""),
+                    'sleep: firmware has _S3, sleep left to macOS\n"IOSleepSupported" = Yes',
+                    S3 + '"AnathemaACPI S3 prepared" = No\n']:
+            with self.assertRaisesRegex(ValueError, "expected one valid"):
+                check_s3_platform(bad)
 
     def test_only_fresh_readbacks_after_wake(self):
         boot = ('"AnathemaHWP boot CPUs" = 16\n'

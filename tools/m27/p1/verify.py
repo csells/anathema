@@ -1,4 +1,4 @@
-"""Check one P1 Gen 7 loader log and optionally one Metal probe's stdout."""
+"""Check a P1 boot and optional Metal, CPU power and ACPI evidence."""
 import argparse
 from pathlib import Path
 import re
@@ -41,6 +41,23 @@ def check_metal(log):
         raise ValueError("expected 16 ordered, exact Metal frames and successful completion")
 
 
+def check_s3_platform(log):
+    """Check prerequisites only. A raw AML name can be inside a false conditional."""
+    def field(key, pattern):
+        values = re.findall(r'"AnathemaACPI ' + key + r'"[ \t]*=[ \t]*(.*)$', log, re.MULTILINE)
+        if len(values) != 1 or not re.fullmatch(pattern, values[0].strip()):
+            raise ValueError(f"expected one valid AnathemaACPI {key} record")
+        return values[0].strip()
+
+    firmware = field("S3 firmware", r'"[^"]+"')[1:-1]
+    prepared = field("S3 prepared", "Yes|No")
+    low_power = field("low power S0", "Yes|No")
+    if firmware != "AE_OK" or prepared != "Yes":
+        raise ValueError(f"S3 platform unavailable (firmware {firmware}, prepared {prepared}, "
+                         f"low power S0 {low_power})")
+    return low_power
+
+
 def check_power(log, previous=None):
     """Read only the driver's three integer properties from an ioreg capture."""
     def number(key):
@@ -61,6 +78,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("boot", type=Path)
     parser.add_argument("--metal", type=Path)
+    parser.add_argument("--s3-platform", type=Path, help="check ACPI prerequisites before an S3 test")
     parser.add_argument("--power", type=Path, help="HWP ioreg capture before sleep")
     parser.add_argument("--wake", type=Path, help="HWP ioreg capture after wake")
     args = parser.parse_args()
@@ -72,6 +90,9 @@ if __name__ == "__main__":
         if args.metal:
             check_metal(args.metal.read_text())
             print("Metal readback matches all 2,097,152 pixels")
+        if args.s3_platform:
+            low_power = check_s3_platform(args.s3_platform.read_text())
+            print(f"S3 platform prepared (low power S0 {low_power}). Sleep itself is unverified.")
         if args.power:
             count = check_power(args.power.read_text())
             print(f"HWP readback matched on 16 CPUs at resume count {count}")
