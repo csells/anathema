@@ -5,7 +5,7 @@ import tempfile
 import unittest
 
 from test_verify import BOOT
-from verify import check_boot, check_lid, check_lid_cycle
+from verify import check_boot, check_lid, check_lid_cycle, check_lid_trace
 
 
 LID = '''"AnathemaLid observing" = Yes
@@ -44,6 +44,23 @@ class LidTests(unittest.TestCase):
         for bad in [before, (True, 1, 0), (False, 2, 1), (False, 1, 0)]:
             with self.assertRaises(ValueError):
                 check_lid_cycle(before, bad)
+
+    def test_lid_trace(self):
+        def line(t, closed, closes, opens):
+            values = LID.replace("No", closed).replace('closes" = 0', f'closes" = {closes}')
+            values = values.replace('opens" = 0', f'opens" = {opens}')
+            return f"{t} | {' '.join(values.splitlines())} | EC {EC}"
+
+        start = line(10, "No", 0, 0)
+        middle = line(12, "Yes", 1, 0) + line(13, "Yes", 1, 0)
+        end = line(21, "No", 1, 1)
+        states = ((False, 0, 0), (False, 1, 1))
+        self.assertEqual(check_lid_trace(start + middle + end, *states, observing=True), 9)
+        for bad in [start + end, start + middle, start + middle + middle + end, middle + start + end,
+                    start + middle.replace('errors" = 0', 'errors" = 1') + end,
+                    start + middle + end + line(23, "Yes", 2, 1)]:
+            with self.assertRaises(ValueError):
+                check_lid_trace(bad, *states, observing=True)
 
     def test_staged_personalities(self):
         root = Path(__file__).resolve().parents[1]

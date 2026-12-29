@@ -138,6 +138,12 @@ save a second snapshot after one close and reopen and check both together.
 python3 tools/m27/p1/verify.py boot.log --lid-mode observe --lid lid.txt --reopen reopened.txt
 ```
 
+For a full trace, sample the two queries once per second. Prefix each row
+with epoch seconds and `|`, then put the quoted property assignments on
+the same line separated by spaces. Add `--lid-trace trace.txt` to the
+before/after check. It requires an actual closed sample, increasing
+timestamps, one transition in each direction and no intervening errors.
+
 After confirming the sensor, use `M27_LID=policy` for a separate boot and
 `--lid-mode policy` to check the selected personality. Record the actual
 `anlid_sleep` argument. Setting it to zero suppresses root sleep requests.

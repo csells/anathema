@@ -39,7 +39,12 @@ A display going dark proves only a display transition.
 - The P1 booted the observer first with the lid override, then without it.
   The embedded controller reported a successful read, the unmasked lid
   reported open, and the internal display and desktop remained available.
-  Both boots passed 16 CPU readbacks and all 16 Metal frames.
+  Both boots passed 16 CPU readbacks and all 16 Metal frames. In a physical
+  test the unmasked sensor recorded open, closed, then open with one event
+  in each direction and zero errors. The first closed and reopened samples
+  were 18 seconds apart. The desktop was visible on reopening. The GPU
+  timeout counter had already advanced once while open and held at one
+  through the cycle and the subsequent Metal probe.
 - The opt-in low-power probe checks the Intel and Microsoft function masks
   and reads the P1's 8197 Hz system counter on demand. The host parser
   accepted the physical machine's LPIT and skipped its separate CPU

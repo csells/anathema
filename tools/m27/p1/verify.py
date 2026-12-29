@@ -66,6 +66,30 @@ def check_lid_cycle(before, after):
         raise ValueError("expected open, one close and one reopen")
 
 
+def check_lid_trace(log, before, after, *, observing):
+    """Check all samples, including the time spent closed between snapshots."""
+    check_lid_cycle(before, after)
+    closed = (True, before[1] + 1, before[2])
+    expected = [before, closed, after]
+    transitions = []
+    previous = None
+    for row in log.splitlines():
+        stamp, separator, fields = row.partition("|")
+        if not separator or not stamp.strip().isdigit() or (previous is not None and int(stamp) <= previous):
+            raise ValueError("expected increasing lid sample timestamps")
+        previous = int(stamp)
+        # The observer flattens the filtered ioreg output onto a single line.
+        props = re.findall(r'"Anathema(?:Lid [a-z]+|EC read)"[ \t]*=[ \t]*[^\s|]+', fields)
+        sample = check_lid("\n".join(props), real=True, observing=observing)
+        if not transitions or sample != expected[len(transitions) - 1]:
+            if len(transitions) == 3 or sample != expected[len(transitions)]:
+                raise ValueError("unexpected order of lid samples")
+            transitions.append(previous)
+    if len(transitions) != 3:
+        raise ValueError("missing open, closed or reopened sample")
+    return transitions[2] - transitions[1]
+
+
 def check_metal(log):
     lines = log.splitlines()
     if not lines or not re.fullmatch(r"device=Intel Meteor Lake Xe-LPG registry=[0-9a-f]+", lines[0]):
@@ -119,7 +143,10 @@ if __name__ == "__main__":
     parser.add_argument("--lid", type=Path, help="filtered lid and EC properties")
     parser.add_argument("--lid-mode", choices=["forced", "observe", "policy"], default="forced")
     parser.add_argument("--reopen", type=Path, help="same boot, after one physical close/open cycle")
+    parser.add_argument("--lid-trace", type=Path, help="timestamped lid and EC samples across the cycle")
     args = parser.parse_args()
+    if args.lid_trace and not args.reopen:
+        parser.error("--lid-trace requires --reopen")
     sensor = args.lid_mode != "forced"
     if sensor and not args.lid:
         parser.error("real lid checks require --lid")
@@ -136,6 +163,9 @@ if __name__ == "__main__":
             if args.reopen:
                 after = check_lid(args.reopen.read_text(), real=True, observing=observing)
                 check_lid_cycle(before, after)
+                if args.lid_trace:
+                    delta = check_lid_trace(args.lid_trace.read_text(), before, after, observing=observing)
+                    print(f"First closed and reopened samples were {delta} s apart")
                 print("One lid cycle observed. System sleep requires separate evidence.")
         print("P1 loader records match")
         if args.metal:
