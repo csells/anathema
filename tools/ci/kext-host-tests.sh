@@ -36,6 +36,7 @@ one AnathemaI2CHID test.cpp -Wno-missing-field-initializers
 one AnathemaI2CHID test_touchpad.cpp -Wno-missing-field-initializers
 one AnathemaTAS test.cpp
 one AnathemaPlatform test.cpp
+one AnathemaPlatform test_lpit.cpp
 one AnathemaUSBConsole test.cpp
 one AnathemaACPIPlatform tests/ranges_test.cpp
 one AnathemaACPIPlatform tests/irq_test.cpp

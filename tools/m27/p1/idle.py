@@ -1,0 +1,87 @@
+"""Compare two private P1 snapshots. Residency alone cannot prove suspension."""
+import argparse
+from dataclasses import dataclass
+from pathlib import Path
+import re
+
+from verify import check_power
+
+
+@dataclass(frozen=True)
+class Snapshot:
+    boot: str
+    ws: int
+    source: str
+    gpu: int
+    display: int
+    sleep: int
+    wake: int
+    resumes: int
+    start: int
+    finish: int
+    hz: int
+    ticks: int
+
+
+def parse(log):
+    def one(key, pattern=r"([0-9]+)"):
+        values = re.findall(r"^[ \t]*" + re.escape(key) + r"[ \t]+" + pattern + r"[ \t]*$", log, re.M)
+        if len(values) != 1:
+            raise ValueError(f"expected one {key} row")
+        return values[0]
+
+    def stamp(name):
+        secs, us = one("kern." + name + "time:", r"\{ sec = (\d+), usec = (\d{1,6}) \}.*")
+        return int(secs) * 1_000_000 + int(us)
+
+    def prop(name):
+        return int(one('"Anathema ' + name + '"', r"=[ \t]*([0-9]+)"))
+
+    if (prop("LPS0 functions"), prop("LPS0 MS functions")) != (127, 385):
+        raise ValueError("unexpected P1 firmware functions")
+    snap = Snapshot(one("boot", r"([0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12})"),
+                    int(one("ws")), one("source", "(AC Power|Battery Power)"),
+                    int(one("gpu_timeouts")), int(one("display")), stamp("sleep"), stamp("wake"),
+                    check_power(log), int(one("start")), int(one("finish")),
+                    prop("LPIT Hz"), prop("LPIT ticks"))
+    if snap.hz != 8197 or snap.ticks >= 2**32 or snap.ws == 0 or snap.finish < snap.start:
+        raise ValueError("invalid system counter or capture")
+    return snap
+
+
+def compare(a, b, *, resume=False):
+    if (a.boot, a.ws, a.source, a.gpu) != (b.boot, b.ws, b.source, b.gpu):
+        raise ValueError("boot, WindowServer, power source or GPU timeout count changed")
+    # date +%s truncates. Bracket both reads instead of assuming an exact interval.
+    short = b.start - a.finish - 1
+    long = b.finish - a.start + 1
+    if short <= 0 or long * a.hz >= 2**32 or b.ticks < a.ticks:
+        raise ValueError("counter reset, wrap or ambiguous measurement window")
+    delta = b.ticks - a.ticks
+    if delta > long * a.hz:
+        raise ValueError("platform residency exceeds elapsed time")
+    if resume:
+        if not (a.resumes + 1 == b.resumes and a.wake < b.sleep < b.wake and a.sleep < b.sleep
+                and (a.finish + 1) * 1_000_000 <= b.sleep and b.wake < (b.start + 1) * 1_000_000
+                and a.display == b.display == 4 and delta > 0):
+            raise ValueError("missing fresh sleep, wake, HWP resume, lit display or platform residency")
+    elif (a.sleep, a.wake, a.resumes) != (b.sleep, b.wake, b.resumes):
+        raise ValueError("system transition during control interval")
+    return delta / a.hz, short, long
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("before", type=Path)
+    parser.add_argument("after", type=Path)
+    parser.add_argument("--resume", action="store_true", help="require a single fresh sleep and wake")
+    args = parser.parse_args()
+    try:
+        before, after = (parse(p.read_text()) for p in (args.before, args.after))
+        seconds, low, high = compare(before, after, resume=args.resume)
+        print(f"Display {before.display} -> {after.display}, HWP resumes {before.resumes} -> {after.resumes}")
+        print(f"Platform residency {seconds:.4f} s over {low} to {high} s ({before.source})")
+        if args.resume:
+            print("Verify the trigger, sustained residency, wake events and device recovery separately.")
+    except (ValueError, OSError) as error:
+        parser.error(str(error))

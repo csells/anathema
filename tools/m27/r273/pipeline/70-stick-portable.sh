@@ -446,7 +446,10 @@ if [ "${M27_LID:-0}" != 0 ]; then
   [ -n "$KEXT_BUILD" ] || die "M27_LID needs a source build"
   case "$M27_LID" in observe|policy) ;; *) die "M27_LID must be 0, observe or policy" ;; esac
   kext_build AnathemaPlatform
-  python3 -I "$P/lid-config.py" "$S/ext_ana/AnathemaPlatform.kext/Contents/Info.plist" "$M27_LID"
+  lid_options=("$M27_LID")
+  if [ "${M27_LPS0_METRICS:-0}" = 1 ]; then lid_options+=(--metrics); fi
+  if [ "${M27_LID_BATTERY:-0}" = 1 ]; then lid_options+=(--battery); fi
+  python3 -I "$P/lid-config.py" "$S/ext_ana/AnathemaPlatform.kext/Contents/Info.plist" "${lid_options[@]}"
   LAPTOP_ROOTS="$LAPTOP_ROOTS net.summyt.anathema.platform"
 fi
 if [ "${M27_LAPTOP:-0}" = 1 ]; then

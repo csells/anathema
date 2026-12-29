@@ -145,6 +145,35 @@ Check the independent root-domain events and display state. Even matching
 lid counters do not establish system suspend. Follow
 [plan 0007](../../../specs/plans/0007-low-power-sleep.md) for the remaining checks.
 
+## Low-power S0 measurements
+
+Add `M27_LPS0_METRICS=1` to the staged lid build for a separate boot.
+The driver queries the two PEPD capability masks and reads the system
+counter in the validated P1 LPIT layout on demand. Other firmware may
+expose different registers. Never substitute the CPU counter or a
+firmware support bit for the system counter. On a later boot,
+`M27_LID_BATTERY=1` adds the existing battery driver. Verify the AC source
+and remaining capacity before any battery test.
+
+Run `capture-idle.sh` locally on the P1 before and after each interval.
+Keep captures private. Use a separate host to compare them with Python.
+
+```sh
+python3 tools/m27/p1/idle.py awake.txt display-off.txt
+python3 tools/m27/p1/idle.py display-off.txt display-on.txt
+python3 tools/m27/p1/idle.py before.txt after.txt --resume
+```
+
+Use the first two comparisons on a display-only control, the last on a
+system sleep candidate. The control requires unchanged kernel sleep and
+wake times and HWP resume count. The system test requires one fresh HWP
+resume, new paired times, the display on at both ends and positive
+system residency. The tool rejects a dropped or possibly wrapped counter.
+It measures the whole interval. Check the actual idle timer, sleep logs,
+wake source, sustained residency and battery energy separately. Use the
+same session and power source for each pair, keep the clock stable and
+save and restore the original settings around temporary timeout tests.
+
 ## Metal and loader evidence
 
 Run the probe in a logged-in GUI session. Preserve stdout, stderr, command
