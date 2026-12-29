@@ -10,6 +10,7 @@ sysctl debug.xeintelfb_vbl_state 2>/dev/null || true
 pmset -g batt | sed -n "s/^Now drawing from '\(.*\)'$/source \1/p"
 sysctl kern.sleeptime kern.waketime
 ioreg -r -c AnathemaHWP -l -w0 | grep '"AnathemaHWP '
+ioreg -r -c AnathemaLid -d 1 -l -w0 | grep -E '"Anathema (polling paused|polling resumes)"'
 ioreg -r -n IODisplayWrangler -d 1 -l -w0 |
     sed -n 's/.*"CurrentPowerState"=\([0-9]*\).*/display \1/p'
 echo "start $(date +%s)"

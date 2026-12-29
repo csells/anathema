@@ -186,6 +186,7 @@ nor establish low-power S0 wake. Verify interrupt routing, actual wake
 delivery and restoration independently.
 
 Run `capture-idle.sh` locally on the P1 before and after each interval.
+Leave a full second on each side of the sleep and wake timestamps.
 Keep captures private. Use a separate host to compare them with Python.
 
 ```sh
@@ -196,10 +197,11 @@ python3 tools/m27/p1/idle.py before.txt after.txt --resume
 
 Use the first two comparisons on a display-only control, the last on a
 system sleep candidate. The control requires unchanged kernel sleep and
-wake times and HWP resume count. The system test requires one fresh HWP
-resume, new paired times, the display on at both ends and positive
-system residency. The tool rejects a dropped or possibly wrapped counter.
-It measures the whole interval. Check the actual idle timer, sleep logs,
+wake times and resume counts. The system test requires one fresh HWP
+and lid polling resume, new paired times and the display on at both ends.
+The tool rejects a dropped or possibly wrapped counter. It subtracts the
+maximum time outside the kernel sleep interval and one tick of uncertainty.
+The remaining lower bound on residency during sleep must be positive. Check the actual idle timer, sleep logs,
 wake source, sustained residency and battery energy separately. Use the
 same session and power source for each pair, keep the clock stable and
 save and restore the original settings around temporary timeout tests.

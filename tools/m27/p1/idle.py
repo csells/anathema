@@ -1,4 +1,6 @@
 """Compare two private P1 snapshots. Residency alone cannot prove suspension."""
+from __future__ import annotations
+
 import argparse
 from dataclasses import dataclass
 from pathlib import Path
@@ -21,6 +23,7 @@ class Snapshot:
     finish: int
     hz: int
     ticks: int
+    lid_resumes: int | None
 
 
 def parse(log):
@@ -39,14 +42,26 @@ def parse(log):
 
     if (prop("LPS0 functions"), prop("LPS0 MS functions")) != (127, 385):
         raise ValueError("unexpected P1 firmware functions")
+    # Pre-PM control captures have neither lid polling field.
+    lid_resumes = None
+    if '"Anathema polling ' in log:
+        one('"Anathema polling paused"', r"=[ \t]*(No)")
+        lid_resumes = prop("polling resumes")
     snap = Snapshot(one("boot", r"([0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12})"),
                     int(one("ws")), one("source", "(AC Power|Battery Power)"),
                     int(one("gpu_timeouts")), int(one("display")), stamp("sleep"), stamp("wake"),
                     check_power(log), int(one("start")), int(one("finish")),
-                    prop("LPIT Hz"), prop("LPIT ticks"))
+                    prop("LPIT Hz"), prop("LPIT ticks"), lid_resumes)
     if snap.hz != 8197 or snap.ticks >= 2**32 or snap.ws == 0 or snap.finish < snap.start:
         raise ValueError("invalid system counter or capture")
     return snap
+
+
+def minimum_residency_us(a, b):
+    # Attribute every possible tick outside the kernel sleep interval to
+    # ordinary idle. Subtract one tick for the unknown counter phase.
+    outside = (b.finish - a.start + 1) * 1_000_000 - (b.wake - b.sleep)
+    return max(0, (b.ticks - a.ticks - 1) * 1_000_000 // a.hz - outside)
 
 
 def compare(a, b, *, resume=False):
@@ -62,10 +77,14 @@ def compare(a, b, *, resume=False):
         raise ValueError("platform residency exceeds elapsed time")
     if resume:
         if not (a.resumes + 1 == b.resumes and a.wake < b.sleep < b.wake and a.sleep < b.sleep
-                and (a.finish + 1) * 1_000_000 <= b.sleep and b.wake < (b.start + 1) * 1_000_000
+                and (a.finish + 1) * 1_000_000 <= b.sleep and b.wake <= b.start * 1_000_000
                 and a.display == b.display == 4 and delta > 0):
             raise ValueError("missing fresh sleep, wake, HWP resume, lit display or platform residency")
-    elif (a.sleep, a.wake, a.resumes) != (b.sleep, b.wake, b.resumes):
+        if a.lid_resumes is None or b.lid_resumes != a.lid_resumes + 1:
+            raise ValueError("expected one lid polling resume")
+        if not minimum_residency_us(a, b):
+            raise ValueError("all platform residency could fall outside kernel sleep")
+    elif (a.sleep, a.wake, a.resumes, a.lid_resumes) != (b.sleep, b.wake, b.resumes, b.lid_resumes):
         raise ValueError("system transition during control interval")
     return delta / a.hz, short, long
 
@@ -126,6 +145,8 @@ if __name__ == "__main__":
         print(f"Display {before.display} -> {after.display}, HWP resumes {before.resumes} -> {after.resumes}")
         print(f"Platform residency {seconds:.4f} s over {low} to {high} s ({before.source})")
         if args.resume:
+            minimum = minimum_residency_us(before, after)
+            print(f"At least {minimum} us of platform residency within the kernel sleep interval")
             print("Verify the trigger, sustained residency, wake events and device recovery separately.")
     except (ValueError, OSError) as error:
         parser.error(str(error))

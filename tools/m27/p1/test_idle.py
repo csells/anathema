@@ -3,7 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from idle import check_timeout, compare, parse
+from idle import check_timeout, compare, minimum_residency_us, parse
 
 
 CAPTURE = """boot 12345678-0000-4000-a000-123456789abc
@@ -15,6 +15,8 @@ kern.waketime: { sec = 0, usec = 0 } date
   "AnathemaHWP readbacks" = 16
   "AnathemaHWP resumes" = 0
   "AnathemaHWP boot CPUs" = 16
+  "Anathema polling paused" = No
+  "Anathema polling resumes" = 0
 display 4
 start 100
   "Anathema LPIT ticks" = 20
@@ -36,15 +38,27 @@ class IdleTests(unittest.TestCase):
             compare(self.a, self.b, resume=True)
 
     def test_one_resume(self):
-        wake = replace(self.b, display=4, resumes=1, sleep=110000000, wake=155000000,
+        wake = replace(self.b, display=4, resumes=1, lid_resumes=1, sleep=110000000, wake=155000000,
                        ticks=self.a.ticks + 40 * 8197)
         self.assertEqual(compare(self.a, wake, resume=True), (40, 58, 62))
         with self.assertRaises(ValueError):
             compare(self.a, wake)
         for change in [dict(display=1), dict(resumes=2), dict(sleep=50000000), dict(wake=99900000),
-                       dict(ticks=self.a.ticks), dict(wake=170000000)]:
+                       dict(ticks=self.a.ticks), dict(wake=160000001), dict(wake=170000000)]:
             with self.subTest(change=change), self.assertRaises(ValueError):
                 compare(self.a, replace(wake, **change), resume=True)
+
+    def test_resume_excludes_ordinary_idle(self):
+        wake = replace(self.b, display=4, resumes=1, lid_resumes=1,
+                       sleep=110000000, wake=155000000, ticks=self.a.ticks + 17 * 8197 + 1)
+        self.assertEqual(minimum_residency_us(self.a, wake), 0)
+        with self.assertRaisesRegex(ValueError, "outside kernel sleep"):
+            compare(self.a, wake, resume=True)
+        wake = replace(wake, ticks=wake.ticks + 8197)
+        self.assertEqual(minimum_residency_us(self.a, wake), 1000000)
+        for count in (None, 0, 2):
+            with self.assertRaisesRegex(ValueError, "lid polling"):
+                compare(self.a, replace(wake, lid_resumes=count), resume=True)
 
     def test_reject_ambiguous(self):
         for change in [dict(boot="other"), dict(ws=999), dict(gpu=1), dict(source="Battery Power"),
@@ -53,7 +67,7 @@ class IdleTests(unittest.TestCase):
                 compare(self.a, replace(self.b, **change))
 
     def test_capture(self):
-        for bad in [CAPTURE * 2, CAPTURE.replace("8197", "0"), CAPTURE.replace("127", "126"),
+        for bad in [CAPTURE * 2, CAPTURE.replace("No", "Yes"), CAPTURE.replace("polling paused", "other"), CAPTURE.replace("8197", "0"), CAPTURE.replace("127", "126"),
                     CAPTURE.replace("LPIT ticks", "C10 ticks"), CAPTURE.replace("16", "15", 1),
                     CAPTURE.replace("20\n", "4294967296\n"), CAPTURE.replace("start 100", "start 102")]:
             with self.assertRaises(ValueError):
