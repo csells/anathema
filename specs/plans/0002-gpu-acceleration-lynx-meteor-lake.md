@@ -1,11 +1,57 @@
 # 0002 — GPU acceleration for macOS 27 on Lynx (Meteor Lake Xe-LPG)
 
-Status: **Active** — started 2026-12-26. Lynx (ThinkPad P1 Gen 7, Core Ultra 7
-165H) reaches the macOS 27.3 **desktop** (plan [0001](0001-boot-macos-on-lynx-core-ultra.md)),
-but composites **in software** and is sluggish. The real perf ceiling is the lack of
-GPU acceleration on the Meteor Lake iGPU (`8086:7d55`, Xe-LPG). This plan drives to a
-**GPU-composited Metal desktop** on that iGPU. Chris directed "full send on GPU"
-(2026-12-26), "tackle the hard part first."
+Status: **Active** — started 2026-12-26. The **goal (a GPU-composited Metal desktop on
+`8086:7d55`) was demonstrated live on 2026-12-28, but by a different route than this plan
+assumes, and it is NOT yet reproducible from the repo.** The real perf ceiling was the
+lack of GPU acceleration on the Meteor Lake iGPU (`8086:7d55`, Xe-LPG). Chris directed
+"full send on GPU" (2026-12-26), "tackle the hard part first."
+
+### Reconcile 2026-12-28 — goal demonstrated live, remainder is reproducibility
+
+Booted and seen (hard line §2.4): macOS 27.3 on Lynx composites the desktop **on the GPU**,
+not in software. A live `sample` of WindowServer (pid verified) during Mission-Control
+animation showed the final composite path `WS::Updater::UpdateDisplays → CDDisplay::render_update
+→ CompositorMetal::composite → MetalContext::EndUpdate → -[NVMTLCommandBuffer waitUntilCompleted]
+(NVMTLDriver) → __psynch_cvwait`, with **zero** `CompositorSW`/`SWContext`/`layer_blit`
+samples. WindowServer ran 15 min+ with no crashes; the desktop came up hands-off on a cold
+boot. Evidence (WindowServer samples at the live and cold-boot desktops, plus AMT login/desktop
+captures) retained with the agent run, outside the repo.
+
+Deviations from this plan, which the plan text below does not yet reflect:
+- The working present path is **not AnathemaMetal + our i915 transport** (Blocker A/B below).
+  It is the upstream **WTLIntelGfx** stack: **XeGfx** core (i915-derived, `renderD128`,
+  GuC) + **XeGfxAccel**/**XeGfxIntelFB**/**XeGfxAGDC** + the **NVMTLDriver** Metal plugin
+  backed by **Mesa ANV**, with an injected x86_64 `libLLVM.dylib` AIR→SPIR-V reader. So the
+  plan's "keep AnathemaMetal, skip WTLIntelGfx's Metal plugin" decision was reversed in
+  practice; AnathemaGA/AnathemaAccel/AnathemaFB (the device-less stand-ins) are not on the
+  working path.
+- The crux that unblocked it was **CoreDisplay IOPresentment**, which the loader's `fix40`
+  patch forces OFF (sets `CoreDisplay::UseIOPresentment()` to always-false) plus a vendor
+  byte = `01` (unknown). The working build **undoes fix40** (`UseIOPresentment` runs its
+  real logic) and sets the vendor byte `01→02` (integrated), re-signs the x86_64 shared
+  cache ad-hoc (4 KiB pages), and sets CoreDisplay prefs `useIOP`/`useIOP_onIG = true`.
+  **This relaxes a CoreDisplay security/vendor gate** (§2.5) and must be called out in any
+  commit/PROGRESS entry that lands it.
+- Final-scanout caveat: the composite is on the GPU, but the last copy to the Intel panel
+  (head 4, via the IOP pipe) is a **CPU memcpy**, inherent because `nvAccelIopFlip` gates
+  the zero-copy flip on an `NVRMNVDAFramebuffer` metaCast that `XeGfxIntelFramebuffer`
+  (an `IONDRVFramebuffer` subclass) cannot pass. Eliminating it = native Intel page flips,
+  separate work. So "full GPU usage" holds for **compositing**, not for the panel present.
+- Startup latency: a discrete **NVIDIA dGPU** (`10de:28b9` at PCI `1:0:0`, real hardware,
+  no macOS driver) makes WindowServer's `GPUWranglerWaitForPublish` time out after 60.003s
+  every cold boot before the desktop paints. Fix is an opt-in Lynx-only PCI enumeration
+  filter (`lynx_nodgpu=1`) in `AnathemaPCIRoot`; **held as a separate experimental patch,
+  not in this branch.**
+
+**Reproducibility is the open remainder (see the Remainder section / outstanding work):**
+the `--gpu` build path (`anathema-core`/`anathema-rootapply`) does not yet reproduce the
+live config — it generates the cache changes but `rootapply` skips only fix39, leaves stale
+`useIOP=false` keys on a previously-applied tree, writes no CoreDisplay plist on a fresh
+GPU install, and installs `AnathemaMetal.bundle` rather than the NVMTLDriver/ANV/AIR stack;
+legacy `m27-apply`/`guest/apply.sh` still write both CoreDisplay keys false. The boot-arm
+display-pipe daemon and the `lynx_nodgpu` filter are not in the deploy path either. Until a
+clean generated tree deploys and boots to the composited desktop with no hand steps, this is
+demonstrated, not reproducible.
 
 ## Goal
 
