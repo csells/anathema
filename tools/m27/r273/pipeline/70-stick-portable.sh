@@ -440,6 +440,15 @@ if [ -n "$KEXT_BUILD" ] && [ "${M27_INPUT:-1}" = 1 ]; then
   for k in AnathemaPS2 AnathemaI2CHID AnathemaAMDGPIO; do log "$k ($KEXT_BUILD build)"; kext_build $k; done
   LAPTOP_ROOTS="net.summyt.anathema.ps2 net.summyt.anathema.i2chid net.summyt.anathema.amdgpio"
 fi
+# For lid bring-up leave the battery, panel and ACPI event policy unchanged.
+if [ "${M27_LID:-0}" != 0 ]; then
+  [ "${M27_LAPTOP:-0}" = 0 ] || die "M27_LID requires M27_LAPTOP=0"
+  [ -n "$KEXT_BUILD" ] || die "M27_LID needs a source build"
+  case "$M27_LID" in observe|policy) ;; *) die "M27_LID must be 0, observe or policy" ;; esac
+  kext_build AnathemaPlatform
+  python3 -I "$P/lid-config.py" "$S/ext_ana/AnathemaPlatform.kext/Contents/Info.plist" "$M27_LID"
+  LAPTOP_ROOTS="$LAPTOP_ROOTS net.summyt.anathema.platform"
+fi
 if [ "${M27_LAPTOP:-0}" = 1 ]; then
   [ -n "$KEXT_BUILD" ] || die "M27_LAPTOP=1 builds its drivers from source: on Linux that needs M27_KEXT_LINUX=1 (and tools/m27/kext/fetch_kernel_headers.py)"
   for k in AnathemaPlatform AnathemaCPPC; do log "$k ($KEXT_BUILD build)"; kext_build $k; done

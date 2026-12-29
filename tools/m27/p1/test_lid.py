@@ -1,0 +1,57 @@
+import importlib.util
+from pathlib import Path
+import plistlib
+import tempfile
+import unittest
+
+from test_verify import BOOT
+from verify import check_boot, check_lid, check_lid_cycle
+
+
+LID = '''"AnathemaLid observing" = Yes
+"AnathemaLid valid" = Yes
+"AnathemaLid errors" = 0
+"AnathemaLid closed" = No
+"AnathemaLid closes" = 0
+"AnathemaLid opens" = 0
+'''
+EC = '"AnathemaEC read" = Yes\n'
+
+
+class LidTests(unittest.TestCase):
+    def test_control(self):
+        self.assertEqual(check_lid(LID, real=False, observing=True), (False, 0, 0))
+        with self.assertRaisesRegex(ValueError, "masked"):
+            check_boot(BOOT, sensor=True)
+        check_boot("\n".join(s for s in BOOT.splitlines() if "xlidopen" not in s), sensor=True)
+
+    def test_unconfirmed_or_wrong_mode(self):
+        for bad in [LID, LID + LID + EC, LID + EC.replace("Yes", "No"),
+                    LID.replace("errors\" = 0", "errors\" = 1") + EC,
+                    LID.replace("Yes", "No", 1) + EC, LID.replace("No", "unknown") + EC]:
+            with self.assertRaises(ValueError):
+                check_lid(bad, real=True, observing=True)
+
+    def test_physical_cycle(self):
+        before = check_lid(LID + EC, real=True, observing=True)
+        check_lid_cycle(before, (False, 1, 1))
+        for bad in [before, (True, 1, 0), (False, 2, 1), (False, 1, 0)]:
+            with self.assertRaises(ValueError):
+                check_lid_cycle(before, bad)
+
+    def test_staged_personalities(self):
+        root = Path(__file__).resolve().parents[1]
+        spec = importlib.util.spec_from_file_location("lid", root / "r273/pipeline/lid-config.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        original = (root / "kext/AnathemaPlatform/Info.plist").read_bytes()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "Info.plist"
+            for mode in ("observe", "policy"):
+                path.write_bytes(original)
+                module.configure(path, mode)
+                personalities = plistlib.loads(path.read_bytes())["IOKitPersonalities"]
+                self.assertEqual(set(personalities), {"AnathemaEC", "AnathemaLid"})
+                self.assertIs(personalities["AnathemaLid"]["AnathemaLidObserveOnly"], mode == "observe")
+            with self.assertRaises(ValueError):
+                module.configure(path, "other")

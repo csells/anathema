@@ -113,6 +113,38 @@ display, keyboard, wired traffic and Metal. Require separate ACPI entry
 and resume evidence before calling it S3. A scheduled wake alone does not
 establish sleep.
 
+## Lid observation and policy
+
+Use a source build of the portable pipeline with `M27_LAPTOP=0 M27_LID=observe`
+to load the EC and lid without delivering clamshell events. Start with
+`xlidopen` present. Capture a fresh boot log and one filtered snapshot
+after startup. Keep the two ioreg queries separate to avoid duplicate rows.
+
+```sh
+{
+  ioreg -r -c AnathemaLid -l -w0 | grep '"AnathemaLid '
+  ioreg -r -c AnathemaEC -l -w0 | grep '"AnathemaEC read"'
+} > lid.txt
+python3 tools/m27/p1/verify.py boot.log --lid lid.txt
+```
+
+The forced-open control checks the driver only. Confirm an open lid
+independently and preserve recovery before removing the marker for a new
+boot. Repeat the capture with `--lid-mode observe`. Require a valid sample,
+a successful EC read and no reported errors. With someone at the machine,
+save a second snapshot after one close and reopen and check both together.
+
+```sh
+python3 tools/m27/p1/verify.py boot.log --lid-mode observe --lid lid.txt --reopen reopened.txt
+```
+
+After confirming the sensor, use `M27_LID=policy` for a separate boot and
+`--lid-mode policy` to check the selected personality. Record the actual
+`anlid_sleep` argument. Setting it to zero suppresses root sleep requests.
+Check the independent root-domain events and display state. Even matching
+lid counters do not establish system suspend. Follow
+[plan 0007](../../../specs/plans/0007-low-power-sleep.md) for the remaining checks.
+
 ## Metal and loader evidence
 
 Run the probe in a logged-in GUI session. Preserve stdout, stderr, command

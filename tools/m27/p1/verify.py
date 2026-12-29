@@ -4,7 +4,7 @@ from pathlib import Path
 import re
 
 
-def check_boot(log):
+def check_boot(log, *, sensor=False):
     lines = log.splitlines()
 
     def one(prefix, pattern):
@@ -22,13 +22,44 @@ def check_boot(log):
     for controller in ("0d", "14"):
         one(f"xhci 00:{controller}.0: ", r"8 msi vector\(s\)")
     one("patches left out: ", "none")
-    one("acpi: xlidopen: ", r"1 _LID method\(s\) set to Return\(One\) at dsdt=0x[0-9a-f]+ "
-        r"len=396661 body a03d->a401")
+    if sensor:
+        if "xlidopen" in log:
+            raise ValueError("lid sensor masked by xlidopen")
+    else:
+        one("acpi: xlidopen: ", r"1 _LID method\(s\) set to Return\(One\) at dsdt=0x[0-9a-f]+ "
+            r"len=396661 body a03d->a401")
     one("madt: ", r"22 processors listed as x2apic entries, now local apic entries.*")
     smt = one("nosmt: ", r".*keeps APIC IDs \[([0-9, ]+)\] and turns off \[([0-9, ]+)\]")
     kept, off = [list(map(int, group.split(","))) for group in smt.groups()]
     if len(kept) != 16 or len(off) != 6 or len(set(kept + off)) != 22:
         raise ValueError("unexpected active or disabled APIC IDs")
+
+
+def check_lid(log, *, real, observing):
+    """Validate one filtered registry snapshot, including the EC when live."""
+    def field(name, pattern):
+        values = re.findall(r'"Anathema' + name + r'"[ \t]*=[ \t]*(.*)$', log, re.MULTILINE)
+        if len(values) != 1 or not re.fullmatch(pattern, values[0].strip()):
+            raise ValueError(f"expected one valid {name} record")
+        return values[0].strip()
+
+    if (field("Lid observing", "Yes|No") == "Yes") != observing:
+        raise ValueError("unexpected lid policy")
+    if field("Lid valid", "Yes|No") != "Yes" or field("Lid errors", "[0-9]+") != "0":
+        raise ValueError("invalid lid sample or EC evaluation errors")
+    if real and field("EC read", "Yes|No") != "Yes":
+        raise ValueError("no successful EC read")
+    closed = field("Lid closed", "Yes|No") == "Yes"
+    closes = int(field("Lid closes", "[0-9]+"))
+    opens = int(field("Lid opens", "[0-9]+"))
+    if not real and (closed or closes or opens):
+        raise ValueError("unexpected transition with forced-open lid")
+    return closed, closes, opens
+
+
+def check_lid_cycle(before, after):
+    if before[0] or after[0] or after[1:] != (before[1] + 1, before[2] + 1):
+        raise ValueError("expected open, one close and one reopen")
 
 
 def check_metal(log):
@@ -81,11 +112,27 @@ if __name__ == "__main__":
     parser.add_argument("--s3-platform", type=Path, help="check ACPI prerequisites before an S3 test")
     parser.add_argument("--power", type=Path, help="HWP ioreg capture before sleep")
     parser.add_argument("--wake", type=Path, help="HWP ioreg capture after wake")
+    parser.add_argument("--lid", type=Path, help="filtered lid and EC properties")
+    parser.add_argument("--lid-mode", choices=["forced", "observe", "policy"], default="forced")
+    parser.add_argument("--reopen", type=Path, help="same boot, after one physical close/open cycle")
     args = parser.parse_args()
+    sensor = args.lid_mode != "forced"
+    if sensor and not args.lid:
+        parser.error("real lid checks require --lid")
+    if args.reopen and not sensor:
+        parser.error("--reopen requires an unmasked lid")
     if args.wake and not args.power:
         parser.error("--wake requires --power")
     try:
-        check_boot(args.boot.read_text())
+        check_boot(args.boot.read_text(), sensor=sensor)
+        if args.lid:
+            observing = args.lid_mode != "policy"
+            before = check_lid(args.lid.read_text(), real=sensor, observing=observing)
+            print(f"Lid {args.lid_mode}, closed={before[0]}, closes={before[1]}, opens={before[2]}")
+            if args.reopen:
+                after = check_lid(args.reopen.read_text(), real=True, observing=observing)
+                check_lid_cycle(before, after)
+                print("One lid cycle observed. System sleep requires separate evidence.")
         print("P1 loader records match")
         if args.metal:
             check_metal(args.metal.read_text())
