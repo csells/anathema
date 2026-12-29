@@ -1,0 +1,88 @@
+# ThinkPad P1 Gen 7 hardware checks
+
+Target the Core Ultra 7 165H with macOS 27.3 build 26C62 and KDK 26C60.
+Keep the matching drivers revision at the submodule pin. These checks cover
+the P1 firmware and display configuration recorded in [PROGRESS](../../../PROGRESS.md).
+Different firmware may need different DSDT or topology expectations.
+
+## Before booting
+
+Run the Rust suite, then the driver host tests on x86-64 Linux with Clang,
+the sanitizers and Python's cryptography package. Build the Metal probe on
+a Mac with the macOS 27 SDK. From the project root run the following steps
+on the indicated hosts.
+
+```sh
+cargo test --locked
+CC=clang bash tools/ci/kext-host-tests.sh
+python3 -B -m unittest discover -s tools/m27/p1
+bash tools/m27/p1/build-metal.sh /tmp/p1-check
+```
+
+The CPU control intentionally reports a pixel difference. It must catch
+exactly one. Record the probe SHA-256 and copy the x86_64 executable to
+the logged-in test session.
+
+Keep a verified loader, collection, arguments, marker files and wired recovery
+path. Record SHA-256 for each candidate, the boot volume and the GPU backend.
+Change one feature per boot. Stop and restore the preceding working pair on
+loss of input, recovery, networking or desktop. Compare the two linkers using
+identical inputs, check unresolved symbols and their callers against the
+baseline, and keep the plist at or below 516096 bytes.
+
+## Hardware sequence
+
+1. Verify the EFI alone first. The P1 used the optional `xnosmt` and
+   `xlidopen` files in the loader directory. The latter forces an open lid.
+   Check the fresh ESP boot log, 16 online CPUs, WindowServer, Finder,
+   internal display, a key event and USB Ethernet traffic. Identify the
+   parent PCI controller for each device. To demonstrate both controllers,
+   exercise a device on each.
+2. Rebuild the same collection with the new linker. Retest after enabling
+   `M27_HWP=1` in portable step 70. Check all 16 processors accepted the
+   request. Verify again after sleep. Report throughput, clocks, temperatures
+   and battery drain separately.
+3. On a muxless machine whose display uses the VGA controller, portable step
+   70 supports `M27_NODGPUFB=1` to restrict the framebuffer match. The
+   separate P1-only PCI filter uses the boot argument `lynx_nodgpu=1`.
+   Check the expected PCI identity and confirm the integrated GPU survives.
+4. Test `M27_INPUT=1 M27_TRACKPAD=1`. Confirm the Sensel device and the
+   multitouch event driver attach. Physically verify pointer, click, scroll,
+   pinch, rejection of unintended contacts and operation after wake.
+5. With `M27_NET=1`, test the BE200 using one interface at a time.
+   `M27_WIFI=intel` presents Ethernet and `M27_WIFI=native` presents Wi-Fi.
+   Record firmware and PNVM loading, scan count, association to an authorized
+   network, traffic on the radio and reconnect. Keep credentials out of logs.
+6. For `M27_HDA=1`, inspect the ALC287 routes and TAS state. Verify headphone
+   and speaker output separately at low volume. Test the external microphone
+   with consent. The internal microphones use the Intel DSP.
+7. Repeat the display checks during sustained motion, after five display
+   sleep cycles and after a scheduled system wake. Record GPU timeout deltas,
+   process continuity, frame times and wake evidence. A full wake alone
+   does not identify the ACPI sleep state.
+
+## Metal and loader evidence
+
+Run the probe in a logged-in GUI session. Preserve stdout, stderr, command
+status and GPU counters before and after. Check the boot log and stdout from
+the same run.
+
+```sh
+/tmp/p1-check/metal-check-x86_64 >metal.txt 2>metal.err
+python3 tools/m27/p1/verify.py boot.log --metal metal.txt
+```
+
+Each draw covers 512 × 256 pixels. Check the top row's eight ID bits from
+left to right, least significant first, with white for one. The lower blocks
+rotate through red, green, blue and white. For frame 5 the first three bits
+are white, black, white and the blocks start with green. Observe the display
+independently. Readback verifies GPU output, a captured frame checks the
+capture path, and physical panel timing requires separate measurement.
+
+## Scope
+
+The P1 desktop used locally built third-party graphics components and a
+private system image. This tree supplies the Anathema changes and probes.
+See PROGRESS for security exceptions and the limits of the observations.
+The USB work adapts anathema #401 by kevinisgoated24-spec. The collection
+and touchpad work builds on anathema #555 and #556 and anathema-drivers #3.

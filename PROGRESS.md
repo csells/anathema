@@ -17,6 +17,7 @@ Target: macOS 27.3, the final release (26C62). One row per PC. ✅ works · 🟡
 | HP ProDesk 400 G5 (Coffee Lake) | ✅ | untested | untested | ✅ | ✅ | untested | 🟡 | ✅ |
 | Ryzen 5 5500 + GTX 1650 (A520MHP) | ✅ | ✅ | ✅ | ✅ | untested | untested | 🟡 whole desktop in test starts | ✅ 12 threads |
 | HP 14" laptop (Core 3 100U, Raptor Lake) | 🟡 local build | ✅ | 🟡 software drawing, slow | untested | ➖ no port | untested | 🟡 test apps only | 🟡 `cpus=2` |
+| Lenovo ThinkPad P1 Gen 7 (Core Ultra 7 165H, Meteor Lake) | 🟡 local build | ✅ | ✅ | 🟡 USB keyboard | ➖ USB Ethernet works | untested | 🟡 Intel desktop with private graphics drivers | ✅ 16 cores, one thread each |
 
 These rows are machines with our own measurements. Reports from testers are [further down](#reported-by-testers).
 
@@ -75,6 +76,21 @@ These were in the status table before. They have been tried in QEMU and on the m
 ## Log
 
 Newest first. One line per milestone, finding or fix, with the date. Link commits or pull requests where you can.
+
+### 2026-12-29
+
+- [ThinkPad P1 Gen 7 validation](tools/m27/p1/README.md) on 27.3 (26C62, KDK 26C60). The rebuilt loader (08dbf625) on the prior local collection (3e7b34dd) logged one lid change, 22 MADT conversions and 14 xHCI writes / 17 reads split. Keyboard and Ethernet used 00:14.0. Both controllers initialized. The Metal draw test read back 16 exact frames with no new GPU timeouts.
+- The private system has security exceptions. They include skipped MDS/TAA setup, `ipc_control_port_options=0` and a Mesa shader-cache UID exception. Earlier experiments also reported changes to keystore session UID and ACM enrollment checks. Their presence on the current boot needs independent confirmation. These tests used the original IOAcceleratorFamily2 surface checks.
+- Fedora identified the BE200 and two digital microphones on the Intel DSP. Replaying the ALC287 codec selects the external microphone. Internal microphone capture needs a DSP path.
+
+- ThinkPad P1 Gen 7, Core Ultra 7 165H, 26C62 with local builds. All 16 active processors accepted the Intel HWP request. Efficiency-core throughput improved under load. Clock rates and battery life still need direct measurements.
+- In a later local test, the desktop survived five display wakes with one GPU timeout. One requested system sleep and scheduled wake added no GPU timeouts. The sleep notification log contains a 4257 ms framebuffer acknowledgement. Its contribution to wake latency and the ACPI sleep state remain unknown.
+- With local XeGfx drivers, WindowServer composited the desktop on the Intel GPU across three boots with Apple's original IOAcceleratorFamily2 surface checks. Display wake still caused occasional timeouts.
+- The Sensel touchpad descriptor allows contact ID 16. A host test using that descriptor reproduced the lost contact and passed after mapping contact IDs to free slots. Physical gestures remain untested.
+
+### 2026-12-28
+
+- The ThinkPad P1 Gen 7 reached the desktop with USB input and USB Ethernet. With the opt-in PCI filter for the unused NVIDIA GPU, one boot avoided a previously observed 60-second wait. The graphics setup includes drivers outside this repository.
 
 ### 2026-12-27
 

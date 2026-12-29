@@ -42,6 +42,7 @@ These are reports from testers, mostly not repeated by us. They used different b
 | Lenovo ThinkPad T14s Gen 2 AMD, Ryzen 7 PRO 5850U | Desktop | Keyboard and trackpad dead. |
 | MacBook Pro 2019 (16 inch) | Booted from USB | Needs a changed loader for the T2 chip: not in 0.1.2, but in 0.1.3. |
 | HP 14 inch laptop, Core 3 100U (Raptor Lake) | Login window and desktop with local builds | Needs loader and driver changes that are not released. |
+| Lenovo ThinkPad P1 Gen 7, Core Ultra 7 165H | Desktop with local builds, all 16 cores | [Local test procedure](../tools/m27/p1/README.md). USB keyboard and Ethernet on 00:14.0. Local graphics drivers. Physical gestures, Wi-Fi connectivity and audio remain unverified. |
 | ASUS ROG Flow X13 | Start menu only | 19 of 19 starts went to Linux. macOS was not installed. |
 | Acer Nitro ANV15-51, i5-13400H | Stops when the loader hands over | |
 | Dell PC with a 12th generation Intel processor | Stops when the loader hands over | |
@@ -125,6 +126,8 @@ The Dell used the firmware framebuffer with software compositing. Seeing the des
 ### Audio (HDA)
 
 Set `M27_HDA=1` in step 70 to include [AnathemaHDA](../tools/m27/kext/AnathemaHDA/README.md). Tests used a QEMU model of the Realtek ALC1220. The driver received input samples, but [applications recorded silence](../PROGRESS.md#2026-12-15). Report the codec, jack, audible output and application recording separately.
+
+Some laptops drive their speakers through two TI TAS2781 amplifiers. The same option adds AnathemaTAS for them. It needs TI's firmware files. Check the amplifier state before testing at low volume with `ioreg -l -w0 | grep 'AnathemaTAS state'`.
 
 ### Wi-Fi and Bluetooth
 

@@ -83,7 +83,8 @@ Copyright (C) 2005-2014, 2018-2025 Intel Corporation; (C) 2013-2015 Intel Mobile
 
 Intel's firmware (`iwlwifi-cc-a0-77.ucode`, `iwlwifi-Qu-b0-hr-b0-77.ucode`, `iwlwifi-Qu-c0-hr-b0-77.ucode`,
 `iwlwifi-QuZ-a0-hr-b0-77.ucode`, `iwlwifi-ty-a0-gf-a0-77.ucode`, `iwlwifi-so-a0-gf-a0-77.ucode`,
-`iwlwifi-so-a0-hr-b0-77.ucode`, `iwlwifi-ma-b0-gf-a0-89.ucode`, and the PNVM files `iwlwifi-{ty-a0,so-a0,ma-b0}-gf-a0.pnvm`;
+`iwlwifi-so-a0-hr-b0-77.ucode`, `iwlwifi-ma-b0-gf-a0-89.ucode`,
+`iwlwifi-gl-c0-fm-c0-90.ucode`, and the PNVM files `iwlwifi-{ty-a0,so-a0,ma-b0}-gf-a0.pnvm` and `iwlwifi-gl-c0-fm-c0.pnvm`;
 linux-firmware) is not in this repository. The build embeds it in the kext; a built
 kext or stick that is handed out must carry Intel's firmware licence (`LICENCE.iwlwifi_firmware`).
 
@@ -271,6 +272,14 @@ the files' headers.
 One hardware fact in `AnathemaHDA.cpp` (`eapdToVerb`) comes from Linux, `sound/hda/codecs/realtek/realtek.c`
 (GPL-2.0-or-later): on the Realtek codecs 10ec:0899, 0900, 0b00, 1168 and 1220, coefficient 7 bit 1 has to be clear for
 the EAPD verb to control the amplifier. No Linux code was copied; the code is Anathema's own.
+
+## Linux and TI (AnathemaTAS, TAS2781 speaker amplifiers)
+
+`tools/m27/kext/AnathemaTAS` is Anathema's own code. How the amplifiers' two files are laid out and which registers start
+and stop them is not documented by TI; those facts come from Linux, `sound/soc/codecs/tas2781-*.c` and
+`sound/hda/codecs/side-codecs/tas2781_hda_i2c.c` (GPL-2.0). No Linux code was copied.
+
+The installer firmware list names two files from `ti/audio/tas2781` in linux-firmware and their licence, `LICENCE.ti-tspa`. The repository contains their sizes and checksums.
 
 ## OpenBSD dwiic_acpi (I2C controllers in ACPI mode)
 

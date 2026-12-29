@@ -1,6 +1,6 @@
 {
   "about": [
-    "Firmware the Wi-Fi drivers read from the installed system, DIR/FILE. Never in the repository or a bundle of ours: the installer's",
+    "Firmware the Wi-Fi and speaker drivers read from the installed system, DIR/FILE. Never in the repository or a bundle of ours: the installer's",
     "USB drive carries the files with their licences (tools/m27/gui/image/board/macfw.py), and where it has none they are",
     "fetched from linux-firmware.",
     "The kexts are built with these sizes and hashes (tools/m27/kext/shared/fw_pins.py) and take nothing else.",
@@ -16,7 +16,8 @@
     {"name": "LICENCE.iwlwifi_firmware", "path": "LICENSES/LICENCE.iwlwifi_firmware", "sha256": "16d5040c7cf851fc693b7542e20870935b99802533ea1bfd231c377a2305e5c5"},
     {"name": "LICENCE.mediatek", "path": "LICENSES/LICENCE.mediatek", "sha256": "a90d3f66704d85889945fec5525ea77622549da83aced1aac99828383f8f1805"},
     {"name": "LICENSE.QualcommAtheros_ath10k", "path": "LICENSES/LICENSE.QualcommAtheros_ath10k", "sha256": "337a55102138d7baa143ee4a4c6c91693e0113fece35d380b2a12109e8c23b3f", "notices": [{"path": "ath11k/WCN6855/hw2.0/Notice.txt", "sha256": "770720d03de70ff503c6d9bb6f6932fc7833d078647fe8352c6d5d49d44bbc5f"}, {"path": "ath11k/QCA6390/hw2.0/Notice.txt", "sha256": "2facd28901420b9b58248ec3c17d4ea4693165b72f36106d5537ea4bb9380f1b"}]},
-    {"name": "LICENCE.rtlwifi_firmware.txt", "path": "LICENSES/LICENCE.rtlwifi_firmware.txt", "sha256": "a61351665b4f264f6c631364f85b907d8f8f41f8b369533ef4021765f9f3b62e"}
+    {"name": "LICENCE.rtlwifi_firmware.txt", "path": "LICENSES/LICENCE.rtlwifi_firmware.txt", "sha256": "a61351665b4f264f6c631364f85b907d8f8f41f8b369533ef4021765f9f3b62e"},
+    {"name": "LICENCE.ti-tspa", "path": "LICENSES/LICENCE.ti-tspa", "sha256": "5bc52a8ad08b531ee17fb3c35b8f83c8649c9aecfb6ce7a7975ee62d840f4c9b"}
   ],
   "files": [
     {"file": "iwlwifi-cc-a0-77.ucode", "path": "intel/iwlwifi/iwlwifi-cc-a0-77.ucode", "size": 1368100, "sha256": "19db22bb74427b2be3490ea3dcd19f1a4f1821233c9bfdec822be5a10cf8d335", "licence": "LICENCE.iwlwifi_firmware"},
@@ -33,6 +34,8 @@
     {"file": "iwlwifi-so-a0-hr-b0-77.ucode", "path": "intel/iwlwifi/iwlwifi-so-a0-hr-b0-77.ucode", "size": 1500532, "sha256": "bed4958236366c3c451b3ec994a56b2ad83c08d70e0a1eae42fb00f2eaabbcc8", "licence": "LICENCE.iwlwifi_firmware"},
     {"file": "iwlwifi-ma-b0-gf-a0-89.ucode", "path": "intel/iwlwifi/iwlwifi-ma-b0-gf-a0-89.ucode", "size": 1753076, "sha256": "fd745741f4b9d722cfdc313747f04b4375c1e30370b97de59e2e9712e151822e", "licence": "LICENCE.iwlwifi_firmware"},
     {"file": "iwlwifi-ma-b0-gf-a0.pnvm", "path": "intel/iwlwifi/iwlwifi-ma-b0-gf-a0.pnvm", "size": 55072, "sha256": "9d540dde17b8fce6bc08d39ac7745bafa724b6d49825c745aeb5650223424d98", "licence": "LICENCE.iwlwifi_firmware"},
+    {"file": "iwlwifi-gl-c0-fm-c0-90.ucode", "path": "intel/iwlwifi/iwlwifi-gl-c0-fm-c0-90.ucode", "size": 1890864, "sha256": "8f3f8c0de7bd86f2bb351cc08cd92598479b6a008b1457475d8fc9d7bbf317e1", "licence": "LICENCE.iwlwifi_firmware"},
+    {"file": "iwlwifi-gl-c0-fm-c0.pnvm", "path": "intel/iwlwifi/iwlwifi-gl-c0-fm-c0.pnvm", "size": 295036, "sha256": "f481e3b0403ca43a0a444b01c04fa4d1582868afcb026b1e697905f0039ccfa3", "licence": "LICENCE.iwlwifi_firmware"},
     {"file": "iwlwifi-9260-th-b0-jf-b0-46.ucode", "path": "intel/iwlwifi/iwlwifi-9260-th-b0-jf-b0-46.ucode", "size": 1490508, "sha256": "05f4c12514fddfd56fea660b3d2eb6b6e6f4a87a324d5d40464050312ddca911", "licence": "LICENCE.iwlwifi_firmware"},
     {"file": "iwlwifi-9000-pu-b0-jf-b0-46.ucode", "path": "intel/iwlwifi/iwlwifi-9000-pu-b0-jf-b0-46.ucode", "size": 1519568, "sha256": "9a0c5d938646942f9798e6212579c25771e4bb44301cd409b82abe361ca2c3e0", "licence": "LICENCE.iwlwifi_firmware"},
     {"file": "WIFI_MT7961_patch_mcu_1_2_hdr.bin", "path": "mediatek/WIFI_MT7961_patch_mcu_1_2_hdr.bin", "size": 92192, "sha256": "a276c06c2b772adb50b86639d33c82824ff4c21d617feb78caea74c040b873f6", "licence": "LICENCE.mediatek"},
@@ -46,7 +49,9 @@
     {"file": "qca6390-amss.bin", "path": "ath11k/QCA6390/hw2.0/amss.bin", "size": 3628672, "sha256": "8ab2a06422e3989012df423bb6a156fde2c3feb4cd5db4c5d3588f674dc872ff", "licence": "LICENSE.QualcommAtheros_ath10k"},
     {"file": "qca6390-m3.bin", "path": "ath11k/QCA6390/hw2.0/m3.bin", "size": 266684, "sha256": "1921d25edb52f90a7a0acc7275861e14399f904d579aae9f7ab1c4d28533fad6", "licence": "LICENSE.QualcommAtheros_ath10k"},
     {"file": "qca6390-board-2.bin", "path": "ath11k/QCA6390/hw2.0/board-2.bin", "size": 231980, "sha256": "4aa9f0fe15e9e2b6f9bb13b7187ed8ce035d9d46fb65fac5d5eba2c4e7edc091", "licence": "LICENSE.QualcommAtheros_ath10k"},
-    {"file": "rtw8852c_fw-2.bin", "path": "rtw89/rtw8852c_fw-2.bin", "size": 2719574, "sha256": "b370e235c09816cde0ef466729a2c7b89fd8056a2a3fad8d1c1261026a57425f", "licence": "LICENCE.rtlwifi_firmware.txt"}
+    {"file": "rtw8852c_fw-2.bin", "path": "rtw89/rtw8852c_fw-2.bin", "size": 2719574, "sha256": "b370e235c09816cde0ef466729a2c7b89fd8056a2a3fad8d1c1261026a57425f", "licence": "LICENCE.rtlwifi_firmware.txt"},
+    {"file": "TIAS2781RCA2.bin", "path": "ti/audio/tas2781/TIAS2781RCA2.bin", "size": 1004, "sha256": "71642c16668bb5235b4ddc84492bd8f29b7fb5401ef1f3ed33455f633c69505e", "licence": "LICENCE.ti-tspa"},
+    {"file": "TAS2XXX2234.bin", "path": "ti/audio/tas2781/TAS2XXX2234.bin", "size": 35220, "sha256": "d7f58b5ca4b67a26114f6f9da4fcbb9c217c186f36f254f102bd04809e98ac88", "licence": "LICENCE.ti-tspa"}
   ],
   "cards": [
     {"kexts": ["AnathemaWiFi", "AnxWiFi80211"], "pci": ["8086:2723"], "files": ["iwlwifi-cc-a0-77.ucode"]},
@@ -54,12 +59,14 @@
     {"kexts": ["AnathemaWiFi", "AnxWiFi80211"], "pci": ["8086:2725"], "files": ["iwlwifi-ty-a0-gf-a0-77.ucode", "iwlwifi-ty-a0-gf-a0.pnvm"]},
     {"kexts": ["AnathemaWiFi", "AnxWiFi80211"], "pci": ["8086:7af0", "8086:7f70", "8086:51f0", "8086:51f1", "8086:54f0", "8086:7a70"], "files": ["iwlwifi-so-a0-gf-a0-77.ucode", "iwlwifi-so-a0-gf-a0.pnvm", "iwlwifi-so-a0-hr-b0-77.ucode"]},
     {"kexts": ["AnathemaWiFi", "AnxWiFi80211"], "pci": ["8086:7e40", "8086:2729"], "files": ["iwlwifi-ma-b0-gf-a0-89.ucode", "iwlwifi-ma-b0-gf-a0.pnvm"]},
+    {"kexts": ["AnathemaWiFi", "AnxWiFi80211"], "pci": ["8086:272b"], "files": ["iwlwifi-gl-c0-fm-c0-90.ucode", "iwlwifi-gl-c0-fm-c0.pnvm"]},
     {"kexts": ["AnathemaWiFi", "AnxWiFi80211"], "pci": ["8086:2526", "8086:271b", "8086:271c"], "files": ["iwlwifi-9260-th-b0-jf-b0-46.ucode"]},
     {"kexts": ["AnathemaWiFi", "AnxWiFi80211"], "pci": ["8086:30dc", "8086:31dc", "8086:9df0", "8086:a370"], "files": ["iwlwifi-9000-pu-b0-jf-b0-46.ucode"]},
     {"kexts": ["AnathemaWiFi", "AnxWiFi80211"], "pci": ["14c3:7961", "14c3:0608"], "files": ["WIFI_MT7961_patch_mcu_1_2_hdr.bin", "WIFI_RAM_CODE_MT7961_1.bin"]},
     {"kexts": ["AnathemaWiFi", "AnxWiFi80211"], "pci": ["14c3:7922", "14c3:0616"], "files": ["WIFI_MT7922_patch_mcu_1_1_hdr.bin", "WIFI_RAM_CODE_MT7922_1.bin"]},
     {"kexts": ["AnathemaWiFi", "AnxWiFi80211"], "pci": ["17cb:1103"], "files": ["wcn6855-amss.bin", "wcn6855-m3.bin", "wcn6855-board-2.bin", "wcn6855-regdb.bin"]},
     {"kexts": ["AnathemaWiFi", "AnxWiFi80211"], "pci": ["17cb:1101"], "files": ["qca6390-amss.bin", "qca6390-m3.bin", "qca6390-board-2.bin"]},
-    {"kexts": ["AnathemaWiFi", "AnxWiFi80211"], "pci": ["10ec:c852"], "files": ["rtw8852c_fw-2.bin"]}
+    {"kexts": ["AnathemaWiFi", "AnxWiFi80211"], "pci": ["10ec:c852"], "files": ["rtw8852c_fw-2.bin"]},
+    {"kexts": ["AnathemaTAS"], "pci": ["8086:7e28"], "files": ["TIAS2781RCA2.bin", "TAS2XXX2234.bin"]}
   ]
 }

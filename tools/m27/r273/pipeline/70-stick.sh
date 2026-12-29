@@ -107,14 +107,18 @@ fi
 # only 27.3's own x86_64 kexts (from KDK M27_KDK_BUILD): no Tahoe KDK. The 9 Intel platform kexts 27.3 no longer ships are
 # not linked at all (NO_TAHOE.md).
 # M27_HDA=1 (experimental, off by default): onboard audio through Anathema's own HDA driver (kext/AnathemaHDA,
-# see its README). 27 ships no AppleHDA. IOAudioFamily comes from the 27.3 KDK.
+# see its README). 27 ships no AppleHDA. IOAudioFamily comes from the 27.3 KDK. With it kext/AnathemaTAS, for laptops
+# whose speakers have two TAS2781 amplifiers (boot-arg antas=0 turns it off); it needs TI's files on the volume.
 if [ "${M27_HDA:-0}" = 1 ]; then
-  log "AnathemaHDA"
-  rm -rf "$S/hda_src"
-  cp -R "$M27T/kext/AnathemaHDA" "$S/hda_src"
-  (cd "$S/hda_src" && bash ./build.sh) >"$S/hda_build.log" 2>&1 || { tail -20 "$S/hda_build.log" >&2; die "AnathemaHDA build failed (log: $S/hda_build.log)"; }
-  cp -R "$S/hda_src/AnathemaHDA.kext" "$S/ext_ana/"
-  NET_ROOTS="$NET_ROOTS net.summyt.anathema.hda"
+  cp -R "$M27T/kext/shared" "$S/"
+  for k in AnathemaHDA AnathemaTAS; do
+    log "$k"
+    rm -rf "$S/${k}_src"
+    cp -R "$M27T/kext/$k" "$S/${k}_src"
+    (cd "$S/${k}_src" && ANX_KEXTS=$M27T/kext bash ./build.sh) >"$S/${k}_build.log" 2>&1 || { tail -20 "$S/${k}_build.log" >&2; die "$k build failed (log: $S/${k}_build.log)"; }
+    cp -R "$S/${k}_src/$k.kext" "$S/ext_ana/"
+  done
+  NET_ROOTS="$NET_ROOTS net.summyt.anathema.hda net.summyt.anathema.tas"
   NET_OVR="$NET_OVR --override com.apple.iokit.IOAudioFamily=$S/ext_ovr/IOAudioFamily.kext"
 fi
 # M27_FB=1 (experimental, off by default): AnathemaFB, our own IOFramebuffer for Intel Gen7.5/Gen9 display
@@ -155,7 +159,7 @@ case ${M27_WIFI:-0} in
     if [ "$M27_WIFI" = native ]; then W=AnxWiFi80211; else W=AnathemaWiFi; fi
     log "$W"
     rm -rf "$S/wifi_src"; cp -R "$M27T/kext/$W" "$S/wifi_src"
-    (cd "$S/wifi_src" && ANX_INTEL_SRC=$M27T/kext/AnathemaWiFi bash ./build.sh) >"$S/wifi_build.log" 2>&1 ||
+    (cd "$S/wifi_src" && ANX_KEXTS="$M27T/kext" ANX_INTEL_SRC=$M27T/kext/AnathemaWiFi bash ./build.sh) >"$S/wifi_build.log" 2>&1 ||
       { tail -20 "$S/wifi_build.log" >&2; die "$W build failed (log: $S/wifi_build.log)"; }
     cp -R "$S/wifi_src/$W.kext" "$S/ext_ana/"
     if [ "$M27_WIFI" = native ]; then

@@ -29,12 +29,16 @@ one AnathemaFB guest_account_test.cpp
 one AnathemaAccel test.cpp
 one AnathemaAMDGPIO test.cpp
 one AnathemaCPPC test.cpp
+one AnathemaHWP test.cpp
 one AnathemaDriveGuard test.cpp
 one AnathemaI2CHID test.cpp -Wno-missing-field-initializers
+one AnathemaI2CHID test_touchpad.cpp -Wno-missing-field-initializers
+one AnathemaTAS test.cpp
 one AnathemaPlatform test.cpp
 one AnathemaUSBConsole test.cpp
 one AnathemaACPIPlatform tests/ranges_test.cpp
 one AnathemaACPIPlatform tests/irq_test.cpp
+one AnathemaACPIPlatform tests/lynx_gpu_test.cpp
 
 echo "== AnathemaACPIPlatform/ssealign/tests/run.sh"
 bash "$K/AnathemaACPIPlatform/ssealign/tests/run.sh" 5000 30

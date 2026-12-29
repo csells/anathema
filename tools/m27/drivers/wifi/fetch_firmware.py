@@ -37,6 +37,8 @@ FILES = {
     "intel/iwlwifi/iwlwifi-so-a0-hr-b0-77.ucode": "AX201/AX203/AX101 on 12th generation and later platforms",
     "intel/iwlwifi/iwlwifi-ma-b0-gf-a0-89.ucode": "AX211 on Meteor Lake",
     "intel/iwlwifi/iwlwifi-ma-b0-gf-a0.pnvm": "AX211 on Meteor Lake",
+    "intel/iwlwifi/iwlwifi-gl-c0-fm-c0-90.ucode": "BE200",
+    "intel/iwlwifi/iwlwifi-gl-c0-fm-c0.pnvm": "BE200",
     "intel/iwlwifi/iwlwifi-9260-th-b0-jf-b0-46.ucode": "9260",
     "intel/iwlwifi/iwlwifi-9000-pu-b0-jf-b0-46.ucode": "9560/9462/9461 (CNVi)",
 }
@@ -56,6 +58,8 @@ HASHES = {
     "iwlwifi-so-a0-hr-b0-77.ucode": "bed4958236366c3c451b3ec994a56b2ad83c08d70e0a1eae42fb00f2eaabbcc8",
     "iwlwifi-ma-b0-gf-a0-89.ucode": "fd745741f4b9d722cfdc313747f04b4375c1e30370b97de59e2e9712e151822e",
     "iwlwifi-ma-b0-gf-a0.pnvm": "9d540dde17b8fce6bc08d39ac7745bafa724b6d49825c745aeb5650223424d98",
+    "iwlwifi-gl-c0-fm-c0-90.ucode": "8f3f8c0de7bd86f2bb351cc08cd92598479b6a008b1457475d8fc9d7bbf317e1",
+    "iwlwifi-gl-c0-fm-c0.pnvm": "f481e3b0403ca43a0a444b01c04fa4d1582868afcb026b1e697905f0039ccfa3",
     "iwlwifi-9260-th-b0-jf-b0-46.ucode": "05f4c12514fddfd56fea660b3d2eb6b6e6f4a87a324d5d40464050312ddca911",
     "iwlwifi-9000-pu-b0-jf-b0-46.ucode": "9a0c5d938646942f9798e6212579c25771e4bb44301cd409b82abe361ca2c3e0",
 }

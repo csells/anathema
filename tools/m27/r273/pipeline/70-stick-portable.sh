@@ -343,10 +343,13 @@ fi
 # M27_HDA=1 (experimental, off by default; as in 70-stick.sh): onboard audio through Anathema's own HDA driver
 # (kext/AnathemaHDA). 27 ships no AppleHDA; IOAudioFamily comes from the 27.3 KDK, with the entitlement shim from
 # gen_kext_overrides.py: its user client wants com.apple.private.audio.driver-host, which the AMFI stand-in cannot see.
+# With it kext/AnathemaTAS, for laptops whose speakers have two TAS2781 amplifiers (boot-arg antas=0 turns it off); it
+# needs TI's files on the volume.
 if [ "${M27_HDA:-0}" = 1 ]; then
   [ -n "$KEXT_BUILD" ] || die "M27_HDA=1 builds AnathemaHDA from source: on Linux that needs M27_KEXT_LINUX=1 (and tools/m27/kext/fetch_kernel_headers.py)"
   log "AnathemaHDA ($KEXT_BUILD build)"; kext_build AnathemaHDA
-  NET_ROOTS="$NET_ROOTS net.summyt.anathema.hda"
+  log "AnathemaTAS ($KEXT_BUILD build)"; ANX_KEXTS=$M27T/kext kext_build AnathemaTAS
+  NET_ROOTS="$NET_ROOTS net.summyt.anathema.hda net.summyt.anathema.tas"
   NET_OVR="$NET_OVR --override com.apple.iokit.IOAudioFamily=$S/ext_ovr/IOAudioFamily.kext"
 fi
 
@@ -411,7 +414,7 @@ case ${M27_WIFI:-} in
       log "AnxWiFi80211 ($KEXT_BUILD build)"; ANX_INTEL_SRC=$M27T/kext/AnathemaWiFi kext_build AnxWiFi80211
       NET_ROOTS="$NET_ROOTS com.apple.iokit.IOSkywalkFamily com.apple.driver.corecapture com.apple.iokit.IO80211Family net.summyt.anathema.io80211"
     else
-      log "AnathemaWiFi ($KEXT_BUILD build)"; kext_build AnathemaWiFi
+      log "AnathemaWiFi ($KEXT_BUILD build)"; ANX_KEXTS="$M27T/kext" kext_build AnathemaWiFi
       NET_ROOTS="$NET_ROOTS net.summyt.anathema.wifi"
     fi ;;
   *) die "M27_WIFI must be native or intel, not '$M27_WIFI'" ;;
@@ -423,7 +426,7 @@ esac
 # M27_LAPTOP=1 (experimental, off by default; as in 70-stick.sh) adds ACPI battery, AC, lid, backlight and embedded
 # controller (kext/AnathemaPlatform), and boot-arg anacpi_events=1, which gives it the firmware's ACPI events (Notify());
 # without it it polls. It also adds AMD's hardware P-states (kext/AnathemaCPPC, boot-arg anxcppc=0 turns it off).
-LAPTOP_ROOTS=; LAPTOP_ARGS=
+LAPTOP_ROOTS=; LAPTOP_ARGS=; LAPTOP_KC=
 if [ -n "$KEXT_BUILD" ] && [ "${M27_INPUT:-1}" = 1 ]; then
   for k in AnathemaPS2 AnathemaI2CHID AnathemaAMDGPIO; do log "$k ($KEXT_BUILD build)"; kext_build $k; done
   LAPTOP_ROOTS="net.summyt.anathema.ps2 net.summyt.anathema.i2chid net.summyt.anathema.amdgpio"
@@ -433,19 +436,56 @@ if [ "${M27_LAPTOP:-0}" = 1 ]; then
   for k in AnathemaPlatform AnathemaCPPC; do log "$k ($KEXT_BUILD build)"; kext_build $k; done
   LAPTOP_ROOTS="$LAPTOP_ROOTS net.summyt.anathema.platform net.summyt.anathema.cppc"; LAPTOP_ARGS=" anacpi_events=1"
 fi
+# M27_TRACKPAD=1 (with M27_LAPTOP=1 unless set to 0): a precision touchpad becomes an Apple trackpad with its gestures. Apple's
+# drivers for one come from the KDK; what makes them take AnathemaI2CHID's is one of the 185 personalities of
+# AppleTopCaseDriverV2, whose Info.plist alone (1.4 MB) is too much for the collection, so only that one goes in
+if [ -n "$KEXT_BUILD" ] && [ "${M27_INPUT:-1}" = 1 ] && [ "${M27_TRACKPAD:-${M27_LAPTOP:-0}}" = 1 ]; then
+  log "trackpad personality"
+  mkdir -p "$S/ext_ana/AnathemaTrackpad.kext/Contents"
+  python3 -I - "$KDK273/Extensions/AppleTopCase.kext/Contents/PlugIns/AppleTopCaseDriverV2.kext/Contents/Info.plist" \
+    "$S/ext_ana/AnathemaTrackpad.kext/Contents/Info.plist" <<'PY'
+import plistlib, sys
+source = plistlib.load(open(sys.argv[1], 'rb'))
+found = {k: v for k, v in source['IOKitPersonalities'].items()
+         if v.get('IOClass') == 'AppleMultitouchTrackpadHIDEventDriver' and v.get('ProductIDArray') == [0x340]}
+if len(found) != 1: sys.exit('expected one personality for the trackpad 05ac:0340, got %d' % len(found))
+plistlib.dump({
+    'CFBundleIdentifier': 'net.summyt.anathema.trackpad', 'CFBundleName': 'AnathemaTrackpad', 'CFBundlePackageType': 'KEXT',
+    'CFBundleInfoDictionaryVersion': '6.0', 'CFBundleShortVersionString': '1.0', 'CFBundleVersion': '1.0', 'OSBundleRequired': 'Root',
+    'OSBundleLibraries': {k: source['OSBundleLibraries'][k] for k in ('com.apple.driver.AppleMultitouchDriver', 'com.apple.iokit.IOHIDFamily')},
+    'IOKitPersonalities': found}, open(sys.argv[2], 'wb'))
+PY
+  LAPTOP_ROOTS="$LAPTOP_ROOTS com.apple.driver.AppleTopCaseHIDEventDriver net.summyt.anathema.trackpad"
+  LAPTOP_KC="--strip com.apple.driver.AppleTopCaseHIDEventDriver:IOKitPersonalities"    # for Apple's own keyboards, 40 KB
+fi
+# M27_HWP=1 (experimental, off by default; run on one Core Ultra 7 165H): Intel's hardware P-states for processors the
+# loader shows to the kernel as a Haswell (kext/AnathemaHWP). The kext does nothing without boot-arg anxhwp=2, added here.
+if [ "${M27_HWP:-0}" = 1 ]; then
+  [ -n "$KEXT_BUILD" ] || die "M27_HWP=1 builds AnathemaHWP from source: on Linux that needs M27_KEXT_LINUX=1 (and tools/m27/kext/fetch_kernel_headers.py)"
+  log "AnathemaHWP ($KEXT_BUILD build)"; kext_build AnathemaHWP
+  LAPTOP_ROOTS="$LAPTOP_ROOTS net.summyt.anathema.hwp"; LAPTOP_ARGS="$LAPTOP_ARGS anxhwp=2"
+fi
 
 # ---- 4. kext collection (+ the IONDRV timing patch)
 # AppleKeyStore, as in anathema-core's kc.rs: the software key bag of a Mac without a Secure Enclave. Without it the
 # keychain cannot encrypt a data protection item (0xe00002bc), and routined ends and starts again every 10 s
 log "kcbuild (a few minutes)"
 O=$S/ext_ovr
+# On muxless laptops such as the P1 the 3D controller has no outputs. Matching it
+# as a framebuffer can stall WindowServer before login. Other PCs keep the KDK defaults.
+VGA_OVERRIDE=()
+if [ "${M27_NODGPUFB:-0}" = 1 ]; then
+  log "IONDRVSupport: limit PCI framebuffer matches to VGA controllers"
+  python3 -I "$P/gen_vga_override.py" "$O/IONDRVSupport.kext" "$KDK273/Extensions/IONDRVSupport.kext"
+  VGA_OVERRIDE=(--override "com.apple.iokit.IONDRVSupport=$O/IONDRVSupport.kext")
+fi
 python3 "$REPO/tools/kcbuild.py" --kernel "$KDK273/Kernels/kernel" \
   --ext "$S/ext_ana" --ext "$KDK273/Extensions" \
   --override com.apple.iokit.CoreAnalyticsFamily="$O/CoreAnalyticsFamily.kext" \
   --override com.apple.iokit.IOGraphicsFamily="$O/IOGraphicsFamily.kext" \
   --override com.apple.iokit.IOAcceleratorFamily2="$O/IOAcceleratorFamily2.kext" --override com.apple.AppleGPUWrangler="$O/AppleGPUWrangler.kext" \
-  --override com.apple.AppleGraphicsDeviceControl="$O/AppleGraphicsDeviceControl.kext" --override com.apple.driver.AppleAHCIPort="$O/AppleAHCIPort.kext"  $NET_OVR \
-  --strip com.apple.security.AppleImage4:AppleSecurityExtension --strip com.apple.kext.CoreTrust:AppleSecurityExtension \
+  --override com.apple.AppleGraphicsDeviceControl="$O/AppleGraphicsDeviceControl.kext" --override com.apple.driver.AppleAHCIPort="$O/AppleAHCIPort.kext"  $NET_OVR ${VGA_OVERRIDE[@]+"${VGA_OVERRIDE[@]}"} \
+  --strip com.apple.security.AppleImage4:AppleSecurityExtension --strip com.apple.kext.CoreTrust:AppleSecurityExtension $LAPTOP_KC \
   --drop-personality com.apple.iokit.IOUSBHostFamily:AppleUSBHostResourcesTypeC --drop-personality com.apple.iokit.IOUSBHostFamily:AppleUSBHostResourcesTypeCBPC \
   --drop-personality com.apple.driver.AppleBusPowerController:AppleBusPowerController \
   --personality-string com.apple.driver.AppleVirtIO:AppleVirtIOInputKeyboard:HIDDefaultBehavior= \

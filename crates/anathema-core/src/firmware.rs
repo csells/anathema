@@ -328,6 +328,22 @@ mod tests {
     }
 
     #[test]
+    fn be200_and_tas2781_get_only_their_own_firmware() {
+        let l = List::ours();
+        let pci = [(0x8086, 0x272b), (0x8086, 0x7e28)];
+        for driver in ["AnathemaWiFi", "AnxWiFi80211"] {
+            let w = wanted(&l, Some(&pci), &|k| k == driver);
+            assert_eq!(names(&w), ["iwlwifi-gl-c0-fm-c0-90.ucode", "iwlwifi-gl-c0-fm-c0.pnvm"]);
+            assert_eq!(s(w[0].licence, "name"), "LICENCE.iwlwifi_firmware");
+        }
+        let w = wanted(&l, Some(&pci), &|k| k == "AnathemaTAS");
+        assert_eq!(names(&w), ["TAS2XXX2234.bin", "TIAS2781RCA2.bin"]);
+        assert_eq!(s(w[0].licence, "name"), "LICENCE.ti-tspa");
+        assert!(wifi_driver(Some(&pci)).0);
+        assert!(!wifi_driver(Some(&pci[1..])).0);
+    }
+
+    #[test]
     fn only_a_pc_with_a_wifi_card_gets_the_driver() {
         for id in [(0x8086, 0x2723), (0x14c3, 0x0616), (0x17cb, 0x1103), (0x10ec, 0xc852)] {
             let (on, line) = wifi_driver(Some(&[(0x8086, 0x15bc), id]));
