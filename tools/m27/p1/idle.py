@@ -121,7 +121,12 @@ def check_doze(directory):
 def check_timeout(directory):
     """Check the AC-only 1/2 minute timer control, including restoration."""
     def settings(file, display, system):
-        text = (directory / file).read_text()
+        path = directory / file
+        if not path.is_file():
+            raise ValueError(f"missing live pmset -g snapshot file '{file}'")
+        text = path.read_text()
+        if text.splitlines().count("Currently in use:") != 1:
+            raise ValueError(f"expected live pmset -g output in '{file}'")
         for key, expected in [("displaysleep", display), ("sleep", system)]:
             values = re.findall(r"^[ \t]*" + key + r"[ \t]+(\d+)\b", text, re.M)
             if values != [str(expected)]:

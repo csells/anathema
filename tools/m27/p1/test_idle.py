@@ -73,13 +73,26 @@ class IdleTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 parse(bad)
 
+    def test_live_snapshot_required(self):
+        with TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            before = d / "before"
+            before.write_text("AC Power:\n displaysleep 0\n sleep 0\n")
+            with self.assertRaisesRegex(ValueError, "expected live pmset"):
+                check_timeout(d)
+            before.rename(d / "custom-before")
+            before.mkdir()
+            with self.assertRaisesRegex(ValueError, "missing live pmset"):
+                check_timeout(d)
+
     def test_timeout_control(self):
         with TemporaryDirectory() as tmp:
             d = Path(tmp)
-            for name in ("custom-before", "custom-after", "before"):
+            for name in ("custom-before", "custom-after"):
                 (d / name).write_text("AC Power:\n displaysleep 0\n sleep 0\n")
+            (d / "before").write_text("Currently in use:\n displaysleep 0\n sleep 0\n")
             for name in ("enabled", "late-state"):
-                (d / name).write_text(" displaysleep 1\n sleep 2 (sleep prevented by .Display_boot)\n")
+                (d / name).write_text("Currently in use:\n displaysleep 1\n sleep 2 (sleep prevented by .Display_boot)\n")
             for name, t, display in [("awake", 100, 4), ("early", 176, 1), ("late", 246, 1),
                                      ("restored", 260, 4)]:
                 text = CAPTURE.replace("start 100", f"start {t}").replace("finish 101", f"finish {t+1}")

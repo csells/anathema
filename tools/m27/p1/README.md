@@ -237,6 +237,10 @@ these private files in the same directory.
 | `capture-idle.sh` while lit and past each timeout | `awake.txt`, `early.txt`, `late.txt` |
 | `capture-idle.sh` after restoring settings and waking the display | `restored.txt` |
 
+Save each live `pmset -g` capture as a plain file including its
+`Currently in use:` header. Keep these separate from the stored profiles
+and assertions. Copy the files before removing the temporary directory.
+
 Check activity and preventers in the power log independently. The first
 timer sample can catch dimming at state 2. The second must reach 1 or 0
 without rising. Restoration must return to state 4. These samples measure
