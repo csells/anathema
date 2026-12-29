@@ -1,5 +1,8 @@
 # Install guide for testers
 
+> [!TIP]
+> **Do you only want to install Anathema?** Then you don't need this page. Get the app for Windows, Mac or Linux from the [download page](https://anathema.summyt.net/download/), it makes the USB drive for you. This guide is for people who build the image themselves.
+
 Use this guide to identify an image and decide what you can test. The [Dell report](hardware.md#tested-machines) covers password login and the installer agreement on an older image. A complete install and reboot on the current 27-only build still need verification.
 
 > [!WARNING]
