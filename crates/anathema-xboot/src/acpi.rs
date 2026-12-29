@@ -308,8 +308,8 @@ pub fn scan_aml_for_cpus(aml: &[u8]) -> AmlCpuScan {
     }
 }
 
-/// True if one of these AML tables (DSDT, SSDTs) names `_S3_`. A conditional `Name (_S3, …)` counts too, so only
-/// firmware with no S3 package anywhere (Modern Standby laptops: S0ix only) comes out false.
+/// A byte scan to decide whether to reserve space for S3. Inactive
+/// definitions and data buffers count too. Only the live ACPI namespace can confirm S3.
 pub fn aml_names_s3(tables: &[&[u8]]) -> bool {
     tables.iter().any(|t| t.get(36..).is_some_and(|b| b.windows(4).any(|w| w == b"_S3_")))
 }
