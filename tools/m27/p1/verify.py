@@ -141,12 +141,26 @@ def _property(log, name, pattern):
     return rows[0].strip()
 
 
+def _boot_uuid(log):
+    rows = re.findall(r"^boot\b(.*)$", log, re.MULTILINE)
+    if len(rows) != 1 or not re.fullmatch(r" [\da-fA-F]{8}(?:-[\da-fA-F]{4}){3}-[\da-fA-F]{12}", rows[0]):
+        raise ValueError("expected one boot UUID per power capture")
+    return rows[0].strip().lower()
+
+
+def power_captures(*paths):
+    """Read once and reject combined checks assembled from different boots."""
+    logs = {path: path.read_text() for path in paths if path}
+    if len({_boot_uuid(log) for log in logs.values()}) > 1:
+        raise ValueError("USB and input power captures must share one boot UUID")
+    return logs
+
+
 def _identity(log, driver):
-    boots = re.findall(r"^boot ([\da-fA-F]{8}(?:-[\da-fA-F]{4}){3}-[\da-fA-F]{12})$", log, re.MULTILINE)
     nodes = re.findall(rf"<class {driver}, id (0x[0-9a-f]+), registered, matched, active[,>]", log)
-    if len(boots) != 1 or len(nodes) != 1:
+    if len(nodes) != 1:
         raise ValueError(f"need a single boot UUID and active {driver} service")
-    return boots[0], nodes[0]
+    return _boot_uuid(log), nodes[0]
 
 
 def check_input_power(log, previous=None):
@@ -154,6 +168,8 @@ def check_input_power(log, previous=None):
     headers = list(re.finditer(r"<class AnathemaI2CHID, id (0x[0-9a-f]+), registered, matched, active[,>]", log))
     if not headers or len(headers) != log.count("<class AnathemaI2CHID,"):
         raise ValueError("missing or inactive HID controller")
+    if len({header[1] for header in headers}) != len(headers):
+        raise ValueError("duplicate HID controller")
     prefix = log[:headers[0].start()]
     records = {}
     for i, header in enumerate(headers):
@@ -314,6 +330,8 @@ if __name__ == "__main__":
     if args.wake and not args.power:
         parser.error("--wake requires --power")
     try:
+        captures = power_captures(args.ure, args.ure_after, args.usb_pci, args.usb_pci_after,
+                                  args.hid_power, args.hid_after)
         check_boot(args.boot.read_text(), sensor=sensor)
         if args.lid:
             observing = args.lid_mode != "policy"
@@ -331,22 +349,22 @@ if __name__ == "__main__":
             check_standby(args.standby.read_text())
             print("P1 standby descriptors match. Sleep and wake unverified.")
         if args.hid_power:
-            devices = check_input_power(args.hid_power.read_text())
+            devices = check_input_power(captures[args.hid_power])
             print(f"{len(devices)} I2C HID devices on active controllers")
             if args.hid_after:
-                check_input_power(args.hid_after.read_text(), devices)
+                check_input_power(captures[args.hid_after], devices)
                 print("I2C HID restore counts advanced once. Check physical reports separately.")
         if args.usb_pci:
-            trace = check_usb_pci(args.usb_pci.read_text())
+            trace = check_usb_pci(captures[args.usb_pci])
             print("Both USB PMCSR traces found. Device transitions need a second capture.")
             if args.usb_pci_after:
-                check_usb_pci(args.usb_pci_after.read_text(), trace)
+                check_usb_pci(captures[args.usb_pci_after], trace)
                 print("Both controllers have D3 and D0 requests and readbacks. Residency unverified.")
         if args.ure:
-            adapter = check_ure(args.ure.read_text())
+            adapter = check_ure(captures[args.ure])
             print(f"USB Ethernet power registered, {adapter[2]} paired cycles")
             if args.ure_after:
-                check_ure(args.ure_after.read_text(), adapter)
+                check_ure(captures[args.ure_after], adapter)
                 print("One wired adapter power cycle observed. Check traffic separately.")
         if args.routes:
             txhc = check_routes(args.routes.read_text())

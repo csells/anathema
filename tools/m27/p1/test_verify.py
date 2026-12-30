@@ -1,6 +1,9 @@
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
-from verify import check_input_power, check_standby, check_boot, check_metal, check_power, check_s3_platform, check_targets
+from verify import (check_input_power, check_standby, check_boot, check_metal, check_power,
+                    check_s3_platform, check_targets, power_captures)
 
 
 SPLITS = "xhci: 64-bit register splits: 14 writes, 17 reads"
@@ -55,6 +58,18 @@ class EvidenceTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check_targets(bad)
 
+    def test_power_checks_share_a_boot(self):
+        boot = "boot 12345678-1234-1234-1234-123456789abc\n"
+        with TemporaryDirectory() as tmp:
+            ure, hid, pci = [Path(tmp) / name for name in ("ure", "hid", "pci")]
+            for path in (ure, hid, pci):
+                path.write_text(boot)
+            self.assertEqual(len(power_captures(ure, None, hid, pci)), 3)
+            for bad in ("", boot * 2, boot + "boot ?\n", boot.replace("9abc", "9abd")):
+                hid.write_text(bad)
+                with self.assertRaisesRegex(ValueError, "boot UUID"):
+                    power_captures(ure, hid, pci)
+
     def test_restore_all_hid_controllers(self):
         boot = "boot 12345678-1234-1234-1234-123456789abc\n"
         pad = """+-o AnathemaI2CHID  <class AnathemaI2CHID, id 0x100, registered, matched, active, busy 0>
@@ -67,6 +82,8 @@ class EvidenceTests(unittest.TestCase):
 """
         screen = pad.replace("TPD0 2c2f:002d", "TPL1 04f3:413b").replace("0x100", "0x101")
         prev = check_input_power(boot + pad + screen)
+        with self.assertRaisesRegex(ValueError, "duplicate HID controller"):
+            check_input_power(boot + pad + screen.replace("0x101", "0x100"))
         def advance(s):
             return s.replace('downs" = 0', 'downs" = 1').replace('restores" = 0', 'restores" = 1')
         after = advance(boot + pad + screen)

@@ -244,6 +244,9 @@ python3 tools/m27/p1/verify.py boot.log --lid-mode policy --lid lid.txt --hid-po
 
 Require the Sensel trackpad, successful power registration, polling
 available, zero power errors and balanced down and restore counts.
+Combine the USB and input options on the same command to check that
+their captures share one boot UUID. Recapture every active driver
+after changing collections.
 Compare the attached devices with the preceding boot. Stop if any
 disappear. For a later system sleep test, repeat the capture after one
 wake and add `--hid-after input-after.txt`. Each controller must have
