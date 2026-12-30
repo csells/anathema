@@ -1,6 +1,6 @@
 import unittest
 
-from verify import check_boot, check_metal, check_power, check_s3_platform, check_targets
+from verify import check_input_power, check_standby, check_boot, check_metal, check_power, check_s3_platform, check_targets
 
 
 SPLITS = "xhci: 64-bit register splits: 14 writes, 17 reads"
@@ -36,12 +36,47 @@ class EvidenceTests(unittest.TestCase):
 "AnathemaLid deepest S-state" = 4
 "AnathemaLid has PSW" = Yes
 "Anathema device targets" = {""" + ",".join(rows) + "}"
+        profile = capture + """
+"Anathema standby profile matched" = Yes
+"Anathema LPS0 functions" = 127
+"Anathema LPS0 MS functions" = 385
+"Anathema LPIT Hz" = 8197
+"Anathema LPIT ticks" = 0
+"""
+        check_standby(profile)
+        for bad in (capture, profile.replace("385", "505"), profile.replace("8197", "8198"),
+                    profile.replace("matched", "unavailable"), profile.replace("D3", "D0", 1)):
+            with self.assertRaises(ValueError):
+                check_standby(bad)
         self.assertEqual(check_targets(capture), 46)
         for bad in [capture.replace("= Yes", "= No"), capture.replace("23", "24"),
                     capture.replace("D3", "D0", 1), capture.replace("XHCI", "TXHC"),
                     capture.replace(rows[0] + ",", ""), capture + '\n"Anathema rejected target index" = 0']:
             with self.assertRaises(ValueError):
                 check_targets(bad)
+
+    def test_restore_all_hid_controllers(self):
+        boot = "boot 12345678-1234-1234-1234-123456789abc\n"
+        pad = """+-o AnathemaI2CHID  <class AnathemaI2CHID, id 0x100, registered, matched, active, busy 0>
+  | "AnathemaI2CHID state" = "working; TPD0 2c2f:002d at 0x2c, polled, 0 reports"
+  | "I2C HID power registered" = Yes
+  | "I2C HID paused" = No
+  | "I2C HID power errors" = 0
+  | "I2C HID power downs" = 0
+  | "I2C HID restores" = 0
+"""
+        screen = pad.replace("TPD0 2c2f:002d", "TPL1 04f3:413b").replace("0x100", "0x101")
+        prev = check_input_power(boot + pad + screen)
+        def advance(s):
+            return s.replace('downs" = 0', 'downs" = 1').replace('restores" = 0', 'restores" = 1')
+        after = advance(boot + pad + screen)
+        check_input_power(after, prev)
+        for bad in (advance(boot + pad), advance(boot + screen), after + screen,
+                    after.replace("9abc", "9abd"), after.replace("0x101", "0x102"),
+                    after.replace("No", "Yes"), after.replace("Yes", "No"), after.replace('errors" = 0', 'errors" = 1'),
+                    after.replace('restores" = 1', 'restores" = 0'), advance(boot + pad) + screen):
+            with self.assertRaises(ValueError):
+                check_input_power(bad, prev)
 
     def test_one_boot(self):
         check_boot(BOOT)

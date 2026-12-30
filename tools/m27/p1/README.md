@@ -228,6 +228,41 @@ handler. Verify the IOService chain and the root clamshell properties on
 a healthy desktop before trying one lid cycle. Capture the display power
 state throughout. Keep the existing system sleep preventers in place.
 
+## Input power and standby profile
+
+After the two USB checks, change only AnathemaI2CHID. Keep the recovery
+path, graphics, boot options and sleep guards unchanged. Capture each
+active controller and its device list on the same boot as the lid check.
+
+```sh
+{
+  printf 'boot %s\n' "$(sysctl -n kern.bootsessionuuid)"
+  ioreg -r -c AnathemaI2CHID -d 1 -l -w0
+} > input.txt
+python3 tools/m27/p1/verify.py boot.log --lid-mode policy --lid lid.txt --hid-power input.txt
+```
+
+Require the Sensel trackpad, successful power registration, polling
+available, zero power errors and balanced down and restore counts.
+Compare the attached devices with the preceding boot. Stop if any
+disappear. For a later system sleep test, repeat the capture after one
+wake and add `--hid-after input-after.txt`. Each controller must have
+one new down and restore on the same boot and service. Separately check
+fresh reports, cursor movement, clicks and touchscreen input where present.
+
+Next change only AnathemaPlatform with low-power metrics enabled. Collect
+`targets.txt` as described [below](#low-power-s0-measurements) and repeat
+the input capture on this boot. Check the passive firmware match.
+
+```sh
+python3 tools/m27/p1/verify.py boot.log --lid-mode policy --lid lid.txt --hid-power input.txt --standby targets.txt
+```
+
+Require both advertised function masks, all enabled constraints, the
+mapped 8197 Hz system counter and the lid wake descriptor. Zero ticks
+are possible while awake. Neither of these boots should request sleep,
+alter wake routing or invoke firmware standby notifications.
+
 ## Low-power S0 measurements
 
 Add `M27_LPS0_METRICS=1` to the staged lid build for a separate boot.

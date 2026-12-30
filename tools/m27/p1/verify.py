@@ -149,6 +149,47 @@ def _identity(log, driver):
     return boots[0], nodes[0]
 
 
+def check_input_power(log, previous=None):
+    """Check every attached I2C controller, keeping touchscreen and pad separate."""
+    headers = list(re.finditer(r"<class AnathemaI2CHID, id (0x[0-9a-f]+), registered, matched, active[,>]", log))
+    if not headers or len(headers) != log.count("<class AnathemaI2CHID,"):
+        raise ValueError("missing or inactive HID controller")
+    prefix = log[:headers[0].start()]
+    records = {}
+    for i, header in enumerate(headers):
+        end = headers[i+1].start() if i+1 < len(headers) else len(log)
+        entry = log[header.start():end]
+        boot, node = _identity(prefix + entry, "AnathemaI2CHID")
+        state = _property(entry, "AnathemaI2CHID state", r'"working; [^"]+"')
+        _property(entry, "I2C HID power registered", "Yes")
+        _property(entry, "I2C HID paused", "No")
+        _property(entry, "I2C HID power errors", "0")
+        count = int(_property(entry, "I2C HID power downs", "[0-9]+"))
+        if count != int(_property(entry, "I2C HID restores", "[0-9]+")):
+            raise ValueError("unpaired I2C HID restore")
+        devices = re.findall(r"; (\w+ [a-f0-9]{4}:[a-f0-9]{4} at 0x[0-9a-f]+),", state)
+        if not devices or len(devices) != state.count("; "):
+            raise ValueError("unclear HID device identity")
+        for device in devices:
+            if device in records:
+                raise ValueError("duplicate HID device")
+            records[device] = (boot, node, count)
+    if "TPD0 2c2f:002d at 0x2c" not in records:
+        raise ValueError("Sensel touchpad missing")
+    if previous is not None and records != {d: (b, n, c+1) for d, (b, n, c) in previous.items()}:
+        raise ValueError("expected one fresh I2C HID restore on the same devices")
+    return records
+
+
+def check_standby(log):
+    check_targets(log)
+    for name, value in (("standby profile matched", "Yes"), ("LPS0 functions", "127"),
+                        ("LPS0 MS functions", "385"), ("LPIT Hz", "8197")):
+        _property(log, "Anathema " + name, value)
+    if int(_property(log, "Anathema LPIT ticks", "[0-9]+")) >= 2**32:
+        raise ValueError("invalid P1 residency counter")
+
+
 def check_usb_pci(log, previous=None):
     """Decode only accesses the PCI root observed. Never infer state from a request."""
     boot, root = _identity(log, "AnathemaPCIRoot")
@@ -253,7 +294,12 @@ if __name__ == "__main__":
     parser.add_argument("--routes", type=Path, help="P1 platform wake properties with ACPI events off")
     parser.add_argument("--usb-pci", type=Path, help="boot UUID and PCI root trace")
     parser.add_argument("--usb-pci-after", type=Path, help="PCI root trace after one cycle")
+    parser.add_argument("--hid-power", type=Path, help="boot UUID and I2C HID controller properties")
+    parser.add_argument("--hid-after", type=Path, help="same capture after a system transition")
+    parser.add_argument("--standby", type=Path, help="passive P1 firmware profile and lid properties")
     args = parser.parse_args()
+    if args.hid_after and not args.hid_power:
+        parser.error("--hid-after requires --hid-power")
     if args.usb_pci_after and not args.usb_pci:
         parser.error("--usb-pci-after requires --usb-pci")
     if args.ure_after and not args.ure:
@@ -281,6 +327,15 @@ if __name__ == "__main__":
                     print(f"First closed and reopened samples were {delta} s apart")
                 print("One lid cycle observed. System sleep requires separate evidence.")
         print("P1 loader records match")
+        if args.standby:
+            check_standby(args.standby.read_text())
+            print("P1 standby descriptors match. Sleep and wake unverified.")
+        if args.hid_power:
+            devices = check_input_power(args.hid_power.read_text())
+            print(f"{len(devices)} I2C HID devices on active controllers")
+            if args.hid_after:
+                check_input_power(args.hid_after.read_text(), devices)
+                print("I2C HID restore counts advanced once. Check physical reports separately.")
         if args.usb_pci:
             trace = check_usb_pci(args.usb_pci.read_text())
             print("Both USB PMCSR traces found. Device transitions need a second capture.")

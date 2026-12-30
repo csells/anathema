@@ -121,6 +121,28 @@ this firmware. A working lid sensor alone cannot wake a suspended CPU.
 Integrate a low-power S0 path with independent wake handling before
 advertising system sleep to IOPM.
 
+### Standby notifications and rollback
+
+The platform driver compares the P1 firmware masks, all 46 enabled
+device constraints and the LPIT counter mapping against the captured
+profile. [Check the profile](../../tools/m27/p1/README.md#input-power-and-standby-profile)
+on the staged build. A match identifies a known set of requirements.
+Each device owner still has to confirm the actual state.
+
+The host tests exercise the P1 PEPD sequence from the firmware methods
+and the [Linux ACPI suspend-to-idle implementation](https://github.com/torvalds/linux/blob/master/drivers/acpi/x86/s2idle.c).
+Intel revision 1 functions 3 and 5 surround Microsoft revision 0
+function 7 on entry. Exit runs 6, 8 and 4 in that order. Recheck pending
+wake and device readiness before each step and before the CPU wait.
+Even an AML error can follow a partial EC update, so include the failed
+step in rollback. Attempt every remaining exit and device restore after
+an error. A failed cleanup blocks the next attempt.
+
+Only profile matching runs in the driver today. Keep the notification
+sequence disconnected from display doze. System entry still needs a
+serialized IOPM path, armed and tested wake interrupts, device handoff
+and an atomic final check for wake events at CPU idle.
+
 ### USB power and wake delivery
 
 Graphics work starts with native Intel page flips, followed by GPU
@@ -172,9 +194,13 @@ state before sleep. Verify the parent controller or bridge has returned
 before its children resume transfers.
 
 - [Input](0005-trackpad-i2c-hid-lynx.md) uses `I2C0.TPD0` for the Sensel
-  trackpad and `I2C1.TPL1` for the ELAN901C touchscreen. Verify polling and
-  interrupts stop before power loss. On wake require fresh reports
-  from each supported device and physical pointer and button input.
+  trackpad and `I2C1.TPL1` for the ELAN901C touchscreen. AnathemaI2CHID
+  now stops polling and interrupts, drains transfers, puts children to
+  sleep and disables the controller. Wake checks controller access and
+  resets the devices before restarting input. A failed restore leaves
+  polling paused. The transfer tests passed on the host. Verify the
+  [driver counters](../../tools/m27/p1/README.md#input-power-and-standby-profile)
+  and fresh physical reports from each attached device on the P1.
 - [Audio](0006-audio-alc287-tas2781-lynx.md) spans two power domains.
   The Realtek ALC287 uses HDA, while its two TAS2781 amplifiers share
   `I2C4.TAS` at 0x38 and 0x3f. The HDA function requirement alone cannot
