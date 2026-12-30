@@ -206,6 +206,34 @@ def check_standby(log):
         raise ValueError("invalid P1 residency counter")
 
 
+def check_usb_resources(log):
+    """Check dependencies on the measured firmware, without inferring device power."""
+    _boot_uuid(log)
+    txhc = check_routes(log)
+    if not txhc.startswith("GPE 128 S4 ") or " S0W 4 PR3 1 " not in txhc:
+        raise ValueError("TXHC route differs from the measured P1")
+    _property(log, "Anathema USB PUBS at EC attach", '"on"')
+    _property(log, "Anathema USB D3C latch at EC attach", '"on"')
+    _property(log, "Anathema USB XHCI resources", '"PR0 1 PR3 absent"')
+    _property(log, "Anathema USB TXHC resources", '"PR0 2 PR3 2"')
+    shared = ["TXHC"]
+    for name in ("TDM0", "TDM1", "TRP0", "TRP1", "TRP2", "TRP3"):
+        row = _property(log, f"Anathema USB {name} resources", r'"(?:absent|PR0 \d+ PR3 \d+)"')
+        required = name in ("TDM0", "TRP0", "TRP1")
+        if row == '"absent"' and not required:
+            continue
+        if row == '"absent"':
+            raise ValueError(f"missing P1 power dependency {name}")
+        _, d0, _, d3 = row[1:-1].split()
+        # Bit 1 names the common TCSS resource, bits 2 and 3 the two
+        # Thunderbolt resources. A disabled function can still reference one.
+        if d0 != d3 or int(d0) not in (2, 4, 6, 8, 10) or (required and not int(d0) & 2):
+            raise ValueError(f"unrecognized P1 power resources for {name}")
+        if int(d0) & 2:
+            shared.append(name)
+    return shared
+
+
 def check_usb_pci(log, previous=None):
     """Decode only accesses the PCI root observed. Never infer state from a request."""
     boot, root = _identity(log, "AnathemaPCIRoot")
@@ -309,6 +337,7 @@ if __name__ == "__main__":
     parser.add_argument("--ure-after", type=Path, help="same service after one adapter power cycle")
     parser.add_argument("--routes", type=Path, help="P1 platform wake properties with ACPI events off")
     parser.add_argument("--usb-pci", type=Path, help="boot UUID and PCI root trace")
+    parser.add_argument("--usb-resources", type=Path, help="boot UUID and P1 ACPI platform at EC attachment")
     parser.add_argument("--usb-pci-after", type=Path, help="PCI root trace after one cycle")
     parser.add_argument("--hid-power", type=Path, help="boot UUID and I2C HID controller properties")
     parser.add_argument("--hid-after", type=Path, help="same capture after a system transition")
@@ -330,7 +359,7 @@ if __name__ == "__main__":
     if args.wake and not args.power:
         parser.error("--wake requires --power")
     try:
-        captures = power_captures(args.ure, args.ure_after, args.usb_pci, args.usb_pci_after,
+        captures = power_captures(args.ure, args.ure_after, args.usb_pci, args.usb_pci_after, args.usb_resources,
                                   args.hid_power, args.hid_after)
         check_boot(args.boot.read_text(), sensor=sensor)
         if args.lid:
@@ -354,6 +383,9 @@ if __name__ == "__main__":
             if args.hid_after:
                 check_input_power(captures[args.hid_after], devices)
                 print("I2C HID restore counts advanced once. Check physical reports separately.")
+        if args.usb_resources:
+            shared = check_usb_resources(captures[args.usb_resources])
+            print("Firmware D3C references include " + ", ".join(shared) + ". Physical power unverified.")
         if args.usb_pci:
             trace = check_usb_pci(captures[args.usb_pci])
             print("Both USB PMCSR traces found. Device transitions need a second capture.")

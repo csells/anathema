@@ -79,6 +79,7 @@ Newest first. One line per milestone, finding or fix, with the date. Link commit
 
 ### 2026-12-29
 
+- [P1 sleep](specs/plans/0007-low-power-sleep.md) passed the control and four awake driver boots with wired traffic, keyboard, HWP and Metal checks. XHCI uses wake GPE 109 and TXHC uses 128. The new shared USB power resource check is opt-in and awaits a boot. No system suspend or USB power cycle was attempted.
 - P1 I2C input drain and restore and a passive standby profile check passed host and collection layout tests. All 46 captured firmware requirements matched. Notification rollback is host-tested only. Hardware input recovery and system sleep remain open in [0007](specs/plans/0007-low-power-sleep.md).
 - Added an opt-in P1 PCI power trace for both USB controllers. It distinguishes writes, readbacks and inaccessible hardware. Host tests and both linkers passed. Controller transitions remain untested on hardware.
 - P1 USB Ethernet drain and restore callbacks and ACPI wake route inspection built with both toolchains. The two single-driver collections passed linker comparison and loader checks. Hardware verification, controller D3, wake arming and low-power S0 entry remain open.

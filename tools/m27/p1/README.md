@@ -133,8 +133,22 @@ bridge. Reading the trace does not touch hardware.
   printf 'boot %s\n' "$(sysctl -n kern.bootsessionuuid)"
   ioreg -r -c AnathemaPCIRoot -d 1 -l -w0
 } > pci.txt
-python3 tools/m27/p1/verify.py boot.log --lid-mode policy --lid lid.txt --usb-pci pci.txt
+{
+  printf 'boot %s\n' "$(sysctl -n kern.bootsessionuuid)"
+  ioreg -r -c AnathemaPlatform -d 1 -l -w0
+} > resources.txt
+python3 tools/m27/p1/verify.py boot.log --lid-mode policy --lid lid.txt --usb-pci pci.txt --usb-resources resources.txt
 ```
+
+On this P1 the trace also samples USB power resources once when ACPICA
+connects the EC handler. PUBS reads the embedded controller. D3C reads
+a firmware variable. Both should report on at attach. The package masks
+use 1 for PUBS, 2 for D3C, 4 for TBT0 and 8 for TBT1. Zero means an
+unknown dependency. Verify XHCI uses PUBS for D0 and wake and that TXHC
+shares D3C with TDM0, TRP0 and TRP1. Stop for missing or unexpected
+records. These are startup observations only. Leave power resources,
+ACPI events and device wake settings alone. Save the original boot
+arguments and remove the diagnostic argument after the comparison.
 
 Expect two PMCSR offsets and histories. A history holds the last eight
 changes in access type or state, oldest first, padded with zeroes. Digits

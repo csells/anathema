@@ -1,6 +1,6 @@
 import unittest
 
-from verify import check_routes, check_ure, check_usb_pci
+from verify import check_routes, check_ure, check_usb_pci, check_usb_resources
 
 
 URE = """boot 12345678-1234-1234-1234-123456789abc
@@ -20,6 +20,28 @@ ROUTES = '''"Anathema S0 lid" = "GPE 23 S4 resource none PSW 1 DSW 0 S0W n/a PR3
 
 
 class USBPowerTests(unittest.TestCase):
+    def test_shared_power_resources(self):
+        report = URE.splitlines()[0] + "\n" + ROUTES + '''
+  | "Anathema USB PUBS at EC attach" = "on"
+  | "Anathema USB D3C latch at EC attach" = "on"
+  | "Anathema USB XHCI resources" = "PR0 1 PR3 absent"
+  | "Anathema USB TXHC resources" = "PR0 2 PR3 2"
+  | "Anathema USB TDM0 resources" = "PR0 6 PR3 6"
+  | "Anathema USB TDM1 resources" = "PR0 10 PR3 10"
+  | "Anathema USB TRP0 resources" = "PR0 2 PR3 2"
+  | "Anathema USB TRP1 resources" = "PR0 6 PR3 6"
+  | "Anathema USB TRP2 resources" = "absent"
+  | "Anathema USB TRP3 resources" = "absent"
+'''
+        self.assertEqual(check_usb_resources(report), ["TXHC", "TDM0", "TDM1", "TRP0", "TRP1"])
+        for old, new in (("boot ", ""), ("GPE 128", "GPE 109"), ('"on"', '"unknown"'),
+                         ('latch at EC attach" = "on"', 'latch at EC attach" = "off"'),
+                         ("PR0 1 PR3 absent", "PR0 0 PR3 absent"), ("PR0 2 PR3 2", "PR0 2 PR3 6"),
+                         ("PR0 6 PR3 6", "PR0 4 PR3 4"), ("PR0 10 PR3 10", "PR0 0 PR3 0"),
+                         ("TRP0 resources", "TRP1 resources"), ("TRP3 resources", "unknown")):
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                check_usb_resources(report.replace(old, new, 1))
+
     def test_adapter(self):
         self.assertEqual(check_ure(AFTER, check_ure(URE))[2], 1)
 

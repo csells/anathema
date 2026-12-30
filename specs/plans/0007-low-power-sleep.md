@@ -101,6 +101,20 @@ A display going dark proves only a display transition.
   Stored profiles matched byte for byte. The separate active-settings
   snapshot before this run was missing from the archive. The independent
   doze check passed. The earlier control has the complete timer record.
+- **Five awake boots passed.** A native page-flip control was followed
+  by one change per boot for USB Ethernet, ACPI wake routing diagnostics,
+  I2C input and standby profile matching. Every boot passed bidirectional
+  1 GiB checks over the wired link, a keyboard event, 16 CPU readbacks
+  and 16 exact Metal frames. The recorded GPU timeout totals were
+  1, 0, 1, 0 and 0. These are separate boots, so the totals cannot be
+  interpreted as changes during a test. Sleep and wake timestamps stayed
+  at zero. The control has no separate lid driver snapshot.
+- The final boot matched the 46 enabled constraints. The Sensel trackpad
+  used polling and the ELAN touchscreen used IRQ 38. Both registered
+  for power management with zero power errors and zero restore cycles.
+  Neither recorded a physical report in the sample. Graphics separately
+  passed short [GPU D3hot cycles](0002-gpu-acceleration-lynx-meteor-lake.md). Display
+  power-down and restoration still require their own tests.
 
 ## Firmware requirements on the tested P1
 
@@ -163,10 +177,10 @@ IOPM acknowledgment alone cannot establish that a device is ready.
   the sole wired adapter. Its wake descriptor requires GPE 109 and the
   EC power resource PUBS. Record the resource owner and state before
   changing wake policy.
-- TXHC at 00:0d.0 can share GPE 109 or select 128. Its firmware can
-  return 3 or 4 for the S0 wake state. Confirm the evaluated route and
-  optional D3 power resource on the running configuration. Exercise a
-  device attached to this controller independently.
+- TXHC at 00:0d.0 selected GPE 128, deepest S-state 4, `_S0W` 4
+  and a present `_PR3`. XHCI reported GPE 109, deepest S-state 3,
+  `_S0W` 3 and no `_PR3`. Neither route had runtime dispatch enabled.
+  TXHC had no attached device. Verify transfers there separately.
 - The lid and sleep button share GPE 23. The firmware event method reads
   the EC and sends Device Wake to the selected device. With ACPI events
   enabled the driver records a sequence number at that device. Verify
@@ -186,6 +200,16 @@ can demonstrate controller power state. The optional
 records power requests and readbacks separately for the two P1 USB
 controllers. It passed host and loader checks. Confirm the actual access
 path before relying on it and leave inaccessible device states unknown.
+
+The P1 firmware lists PUBS for both XHCI D0 and wake. Its XHCI
+`_DSW` body is empty. Calling it cannot establish that wake was armed.
+TXHC lists D3C for D0 and D3. The Thunderbolt DMA engines and root
+ports can reference the same resource. The opt-in trace now checks
+the evaluated packages by ACPI handle after the EC handler connects.
+Record the EC hub bit and the separate firmware D3C latch before any
+transition. The latch cannot prove physical power. Keep shared resources
+on until every owner has drained work and wake requirements are met.
+The resource checks still need a hardware boot.
 
 ### Device dependencies for the wake test
 
