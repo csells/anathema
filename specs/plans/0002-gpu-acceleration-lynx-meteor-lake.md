@@ -34,8 +34,11 @@ panel (hard line §2.4).
 - **Metal on the iGPU.** The repeatable Metal check (`tools/m27/p1/`, `metal-check`)
   passes 16/16 frames, 2097152 pixels, 0 mismatches, on the real `7d55`.
 - **Display link at panel rate.** The Intel framebuffer had no vblank interrupt and ran a
-  software 30 Hz timer; the `xeintelfb_vbl` path registers a real vblank so the link runs
-  at the panel's 60 Hz (confirmed by vblank callback cadence). Driver-side arming
+  software 30 Hz timer. The `xeintelfb_vbl` path answers with a 60 Hz timer that reads the
+  panel's scanline and aims at the next vertical blank. It is not the display's vblank
+  interrupt. It keeps count with the panel (183 ticks for 183 panel frames in 3 s) but runs
+  about 1 ms after the blank starts, and when it reads the same line twice it falls back to a
+  fixed period. Driver-side arming
   (`xegfx_autoarm`) brings the accelerator pipe up on every boot without a race.
 - **Boot-framebuffer memory.** `AnathemaFBMem` (drivers submodule) publishes exactly the
   console's `pitch × height` (36864000 bytes for 3840 × 2400), bounded to the P1 Intel
@@ -69,9 +72,17 @@ Boot args for the graphics stack (loader standing set): `xegfx_stage=7`,
 
    | Redraw stress test | Copy | Flip |
    | --- | --- | --- |
-   | Timer-driven, frames/s on the panel | 54.9, 54.3 | 54.9, 55.4, 56.1 |
-   | Refresh-locked, frames/s on the panel | 55.7 | 58.1, 58.0 |
+   | Timer-driven, updates/s | 54.9, 54.3 | 54.9, 55.4, 56.1 |
+   | Refresh-locked, updates/s | 55.7 | 58.1, 58.0 |
    | Kernel CPU, share of one core | 40 to 41% | 12% |
+
+   Updates are the test program's own redraws. The driver counts frames it hands to the plane;
+   neither number is a measurement of the panel. On the boot checked on 2026-12-29, 782 of 783
+   frames were flips and 1 was copied at startup.
+
+   *Open:* a frame waits up to 100 ms for the GPU to finish it. After that it is shown anyway,
+   finished or not. This happened 0 to 3 times per boot. An unfinished frame must be held back
+   instead.
 
 5. **🟡 Physical panel cadence.** Out-of-band video captures the framebuffer, not the glass.
    Confirming the 60 Hz link reaches the panel smoothly needs a camera on the physical
