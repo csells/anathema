@@ -85,10 +85,17 @@ Boot args for the graphics stack (loader standing set): `xegfx_stage=7`,
   graphics patches or firmware blobs (hard line §2.2).
 - **Sustained 60 Hz.** Flips reach about 58 frames/s in the refresh-locked redraw test. The copy
   was not the main limit; where the remaining frames go has not been measured.
-- **GPU sleep support** (owner's decision, 2026-12-29: part of finishing graphics). Power the GPU
-  down and restore the picture after a full sleep. The flip mappings are not restored after a
-  GPU reset or suspend yet, so the sleep guard stays. End-to-end proof needs the USB and wake
-  work in [0007](0007-low-power-sleep.md).
+- **GPU sleep support** (owner's decision, 2026-12-29: part of finishing graphics). Two steps:
+  1. *GPU engine, done in a test build (2026-12-29).* On request the private driver holds new
+     work, lets the GPU finish, suspends it, clears and rebuilds the graphics address table,
+     reloads the GuC firmware and resumes. The PCI device stays in D0 and the panel keeps
+     scanning. 57 of 57 cycles worked: idle, while drawing, and with the display asleep for 5 s
+     each time. A resume takes 10 to 30 ms, WindowServer kept its process and the Metal check
+     passed 16/16 after each group. Frames held up by a cycle count as GPU wait timeouts.
+  2. *Device power-down, open.* D3 also switches off the display hardware, which the firmware set
+     up and no driver here can set up again. The picture needs a restoration path first. Nothing
+     calls either step from system sleep yet, so the sleep guard stays. End-to-end proof needs
+     the USB and wake work in [0007](0007-low-power-sleep.md).
 - **Physical panel cadence** camera check (milestone 5).
 - **Survive sleep/wake.** The boot framebuffer carries a doze-only,
   `kIOPMPreventSystemSleep` power policy; display sleep/wake cycles pass (5/5, state 1→4,
