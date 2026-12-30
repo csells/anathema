@@ -85,17 +85,24 @@ Boot args for the graphics stack (loader standing set): `xegfx_stage=7`,
   graphics patches or firmware blobs (hard line §2.2).
 - **Sustained 60 Hz.** Flips reach about 58 frames/s in the refresh-locked redraw test. The copy
   was not the main limit; where the remaining frames go has not been measured.
-- **GPU sleep support** (owner's decision, 2026-12-29: part of finishing graphics). Two steps:
+- **GPU sleep support** (owner's decision, 2026-12-29: part of finishing graphics). Four steps:
   1. *GPU engine, done in a test build (2026-12-29).* On request the private driver holds new
      work, lets the GPU finish, suspends it, clears and rebuilds the graphics address table,
      reloads the GuC firmware and resumes. The PCI device stays in D0 and the panel keeps
      scanning. 57 of 57 cycles worked: idle, while drawing, and with the display asleep for 5 s
      each time. A resume takes 10 to 30 ms, WindowServer kept its process and the Metal check
      passed 16/16 after each group. Frames held up by a cycle count as GPU wait timeouts.
-  2. *Device power-down, open.* D3 also switches off the display hardware, which the firmware set
-     up and no driver here can set up again. The picture needs a restoration path first. Nothing
-     calls either step from system sleep yet, so the sleep guard stays. End-to-end proof needs
-     the USB and wake work in [0007](0007-low-power-sleep.md).
+  2. *PCI power-down, done in a test build (2026-12-29).* The same cycle can also put the GPU in
+     D3hot. With the display asleep, 21 of 21 cycles of 1 to 2 s worked: the power register read
+     back D3 and then D0, none of the 37 sampled display registers changed, and the refresh
+     counter was running afterwards. The picture, the Metal check (16/16) and the redraw test
+     (58 to 59 frames/s) came back each time. An earlier attempt panicked before reaching D3,
+     because the test called a function the private build only had as a stub.
+  3. *Display off and on, open.* D3hot leaves the firmware's panel setup in place and does not
+     show that the display pipe can be stopped. Low-power S0 is expected to need the pipe and
+     panel off, and no driver here can set them up again yet.
+  4. *System sleep, open.* Nothing calls these steps from system sleep, so the sleep guard stays.
+     End-to-end proof needs the USB and wake work in [0007](0007-low-power-sleep.md).
 - **Physical panel cadence** camera check (milestone 5).
 - **Survive sleep/wake.** The boot framebuffer carries a doze-only,
   `kIOPMPreventSystemSleep` power policy; display sleep/wake cycles pass (5/5, state 1→4,
