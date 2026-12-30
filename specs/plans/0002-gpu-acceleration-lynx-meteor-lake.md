@@ -63,8 +63,8 @@ Boot args for the graphics stack (loader standing set): `xegfx_stage=7`,
 3. **✅ GPU-composited desktop.** WindowServer's composite runs on the iGPU
    (CompositorMetal), reached hands-off and stable; the Metal check passes 16/16.
 4. **✅ Native page flips (2026-12-29).** The panel scans finished frames out of
-   WindowServer's own surfaces; the final CPU copy is gone. Each surface is mapped once and a
-   frame only changes the plane address. Two boots, the second with flips on from the start
+   WindowServer's own surfaces; steady redraw avoided the CPU copy. Each surface is mapped
+   once and a frame only changes the plane address. Two boots, the second with flips on from the start
    (boot argument `xezcflip=1`): Metal check 16/16 both times, 0 late flips, 1 frame copied
    (at startup, before the display pipe is known), 3/3 screen off/on cycles with the same
    WindowServer. Still captures of the screen over AMT differ between flip and copy by no more
@@ -72,13 +72,13 @@ Boot args for the graphics stack (loader standing set): `xegfx_stage=7`,
 
    | Redraw stress test | Copy | Flip |
    | --- | --- | --- |
-   | Timer-driven, updates/s | 54.9, 54.3 | 54.9, 55.4, 56.1 |
-   | Refresh-locked, updates/s | 55.7 | 58.1, 58.0 |
+   | Timer-driven, driver presentations/s | 54.9, 54.3 | 54.9, 55.4, 56.1 |
+   | Refresh-locked, driver presentations/s | 55.7 | 58.1, 58.0 |
    | Kernel CPU, share of one core | 40 to 41% | 12% |
 
-   Updates are the test program's own redraws. The driver counts frames it hands to the plane;
-   neither number is a measurement of the panel. On the boot checked on 2026-12-29, 782 of 783
-   frames were flips and 1 was copied at startup.
+   The rates count frames the driver presented successfully. The test program's own redraw
+   count is separate, and neither one is a measurement of the panel. On the boot checked on
+   2026-12-29, 782 of 783 frames were flips and 1 was copied at startup.
 
    *Open:* a frame waits up to 100 ms for the GPU to finish it. After that it is shown anyway,
    finished or not. This happened 0 to 3 times per boot. An unfinished frame must be held back
