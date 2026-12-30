@@ -9,7 +9,8 @@ the first-party wired interface and recovery path. See [Remainder](#remainder).
 ## The hardware (measured on Lynx)
 
 - **Intel Wi-Fi 7 (802.11be) BE200 "Gale Peak"**, PCI **`8086:272b`**, on a PCIe bus,
-  Linux driver `iwlwifi`. Bluetooth is a separate USB companion (`8087:0036`), out of
+  PCI revision 0x1a. The Linux driver `iwlwifi` reports 0x472 from the hardware
+  revision register on the card. Bluetooth is a separate USB companion (`8087:0036`), out of
   scope for this plan.
 - **Correction to prior notes:** the BE200 is a **discrete PCIe M.2 card, fully visible to
   the host** and driven by `iwlwifi` — it is *not* a CNVi radio claimed by the Intel ME.

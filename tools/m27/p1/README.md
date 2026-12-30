@@ -83,6 +83,43 @@ P1_XKC=stick/xkc.bin P1_XCP3=stick/xcp3.bin \
    sleep cycles. Record GPU timeout deltas, process continuity, frame times
    and the display power states. Check system sleep separately.
 
+## USB power and wake routes
+
+Keep the existing EFI, graphics, unmasked lid and PM guards. Start on an
+idle desktop with a known rollback and independent recovery. Change only
+AnathemaURE in the first collection. Require the active wired interface
+under this service, sustained traffic, the original link rate, input,
+both USB controllers and all normal desktop checks. Never disable the
+sole wired adapter to induce a cycle. Keep raw captures private.
+
+```sh
+{
+  printf 'boot %s\n' "$(sysctl -n kern.bootsessionuuid)"
+  ioreg -r -c AnathemaURE -l -w0
+} > ure.txt
+python3 tools/m27/p1/verify.py boot.log --lid-mode policy --lid lid.txt --ure ure.txt
+```
+
+Expect power registration, awake state, zero errors and balanced counts.
+On a future system sleep test, repeat the same capture after wake and add
+`--ure-after ure-after.txt`. Require a fresh drain, resume and restore on
+the same service and boot. A new service means re-enumeration and needs
+its own checks. Recheck actual traffic and input after wake.
+
+For the second collection change only AnathemaACPIPlatform. Leave
+`anacpi_events` off. Capture `ioreg -r -c AnathemaPlatform -l -w0` and
+pass that file as `--routes platform.txt` with the first command's inputs.
+This checks the P1 polling configuration. Save any missing device,
+unavailable status or unexpected route for investigation. Do not arm wake
+or request system sleep in these two tests.
+
+The reported flags are the ACPICA GPE status at startup. The runtime bit
+requires event setup, a handler, runtime and hardware enable and no mask.
+On a later event-enabled build, compare `Anathema device wake sequence`
+on the lid and sleep button devices before and after each physical test.
+A changed sequence indicates a Device Wake notification. Require separate
+proof of actual suspend, the wake source and measured residency.
+
 ## System sleep prerequisites
 
 The loader scans AML for the name `_S3`. The P1 firmware puts the definition

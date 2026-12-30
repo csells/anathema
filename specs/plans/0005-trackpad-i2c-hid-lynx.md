@@ -12,8 +12,8 @@ See [Remainder](#remainder).
 - Touchpad: **`SNSL002D:00` — a Sensel I2C-HID device**, HID VID/PID **`2C2F:002D`**, on a
   Synopsys DesignWare (Intel LPSS) I2C bus, using the standard HID-over-I2C
   (precision-touchpad) protocol.
-- A second HID on I2C: **`ELAN901C:00`** (`04F3:413B`) — likely the TrackPoint/clickpad
-  buttons or a second collection.
+- A second HID on I2C: **`ELAN901C:00`** (`04F3:413B`) — the touchscreen on I2C1.TPL1.
+  Test it separately from the Sensel touchpad.
 - The keyboard is handled separately; this plan is the pointing device.
 
 macOS has no driver for the LPSS I2C host nor for a generic I2C-HID device on a PC, so both
@@ -24,7 +24,7 @@ cursor, gestures) is standard once reports arrive.
 
 The built-in touchpad moves the cursor and clicks under macOS on Lynx, with
 precision-touchpad multitouch (two-finger scroll at minimum), observed on hardware
-(hard line §2.4). The Elan companion HID is bound or knowingly deferred.
+(hard line §2.4). Track touchscreen support separately.
 
 ## What was built (evidence)
 
@@ -44,7 +44,7 @@ precision-touchpad multitouch (two-finger scroll at minimum), observed on hardwa
    five contact slots, but produces zero reports at rest; actual contact (finger down →
    report counters advance) needs a person at the laptop.
 4. **❌ Precision-touchpad features** — two-finger scroll, gestures and pointer behavior
-   need verification with real contact; bind or defer the `ELAN901C` companion.
+   need verification with real contact on the Sensel device.
 
 ## Remainder
 
@@ -54,7 +54,7 @@ precision-touchpad multitouch (two-finger scroll at minimum), observed on hardwa
 - **`HSTouchHIDService CreateTrackpadPipeline` startup assertion — OPEN.** This assertion
   fires at startup; it must **not** be treated as benign until real contact is observed and
   the pipeline is seen to deliver reports. Capture its context if it repeats under contact.
-- **Gestures + the Elan companion** (milestone 4).
+- **Sensel gestures** (milestone 4).
 - **Survive sleep.** Pointer input after a wake is part of the integrated sleep validation
   in [0007](0007-low-power-sleep.md).
 

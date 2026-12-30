@@ -134,6 +134,44 @@ def check_targets(log):
     return len(actual)
 
 
+def _property(log, name, pattern):
+    rows = re.findall(r'"' + re.escape(name) + r'"[ \t]*=[ \t]*(.*)$', log, re.MULTILINE)
+    if len(rows) != 1 or not re.fullmatch(pattern, rows[0].strip()):
+        raise ValueError(f"expected one matching {name} property")
+    return rows[0].strip()
+
+
+def check_ure(log, previous=None):
+    """Require one active driver in one boot. Prove an adapter cycle only."""
+    boots = re.findall(r"^boot ([\da-fA-F]{8}(?:-[\da-fA-F]{4}){3}-[\da-fA-F]{12})$", log, re.MULTILINE)
+    nodes = re.findall(r"<class AnathemaURE, id (0x[0-9a-f]+), registered, matched, active[,>]", log)
+    if len(boots) != 1 or len(nodes) != 1:
+        raise ValueError("need a single boot UUID and active AnathemaURE service")
+    _property(log, "URE power registered", "Yes")
+    _property(log, "URE asleep", "No")
+    _property(log, "URE power errors", "0")
+    downs, resumes, restores = [int(_property(log, "URE " + key, "[0-9]+"))
+                                for key in ("power downs", "resumes", "restores")]
+    if downs != resumes or restores != resumes:
+        raise ValueError("unpaired adapter power or restore count")
+    if downs or '"URE last drain"' in log:
+        _property(log, "URE last drain", "Yes")
+    evidence = boots[0], nodes[0], downs
+    if previous is not None and evidence != (previous[0], previous[1], previous[2] + 1):
+        raise ValueError("expected one adapter cycle on the same boot and driver instance")
+    return evidence
+
+
+def check_routes(log):
+    """Check the known P1 descriptors on the polling build. Device power and wake remain separate checks."""
+    suffix = r' flags 0x[0-9a-f]+ events 0 runtime 0"'
+    _property(log, "Anathema S0 lid", r'"GPE 23 S[34] resource none PSW 1 DSW 0 S0W n/a PR3 0' + suffix)
+    _property(log, "Anathema S0 XHCI", r'"GPE 109 S3 resource PUBS PSW 0 DSW 1 S0W 3 PR3 0' + suffix)
+    txhc = _property(log, "Anathema S0 TXHC",
+                     r'"GPE (?:109|128) S[0-4] resource none PSW 0 DSW 1 S0W [34] PR3 [01]' + suffix)
+    return txhc[1:-1]
+
+
 def check_s3_platform(log):
     """Check prerequisites only. A raw AML name can be inside a false conditional."""
     def field(key, pattern):
@@ -179,7 +217,12 @@ if __name__ == "__main__":
     parser.add_argument("--lid-mode", choices=["forced", "observe", "policy"], default="forced")
     parser.add_argument("--reopen", type=Path, help="same boot, after one physical close/open cycle")
     parser.add_argument("--lid-trace", type=Path, help="timestamped lid and EC samples across the cycle")
+    parser.add_argument("--ure", type=Path, help="boot UUID and ioreg for the wired USB adapter")
+    parser.add_argument("--ure-after", type=Path, help="same service after one adapter power cycle")
+    parser.add_argument("--routes", type=Path, help="P1 platform wake properties with ACPI events off")
     args = parser.parse_args()
+    if args.ure_after and not args.ure:
+        parser.error("--ure-after requires --ure")
     if args.lid_trace and not args.reopen:
         parser.error("--lid-trace requires --reopen")
     sensor = args.lid_mode != "forced"
@@ -203,6 +246,15 @@ if __name__ == "__main__":
                     print(f"First closed and reopened samples were {delta} s apart")
                 print("One lid cycle observed. System sleep requires separate evidence.")
         print("P1 loader records match")
+        if args.ure:
+            adapter = check_ure(args.ure.read_text())
+            print(f"USB Ethernet power registered, {adapter[2]} paired cycles")
+            if args.ure_after:
+                check_ure(args.ure_after.read_text(), adapter)
+                print("One wired adapter power cycle observed. Check traffic separately.")
+        if args.routes:
+            txhc = check_routes(args.routes.read_text())
+            print(f"Lid and XHCI descriptors match. TXHC reported {txhc}. Wake delivery unverified.")
         if args.targets:
             count = check_targets(args.targets.read_text())
             print(f"{count} firmware targets and lid wake descriptor match. Device power and wake remain unverified.")

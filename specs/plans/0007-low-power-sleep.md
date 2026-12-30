@@ -121,6 +121,42 @@ this firmware. A working lid sensor alone cannot wake a suspended CPU.
 Integrate a low-power S0 path with independent wake handling before
 advertising system sleep to IOPM.
 
+### USB power and wake delivery
+
+Graphics work starts with native Intel page flips, followed by GPU
+power-down and picture restoration in the private stack. Keep Wi-Fi work
+after those stages. Test USB changes separately on a known graphics
+baseline and keep the framebuffer sleep guard until restoration is proven.
+
+The new AnathemaURE power callbacks stop transmit, cancel link polling,
+drain both pipes and verify all four receive slots and 32 transmit slots
+have returned. A completion schedules refill on the controller work loop.
+On resume the driver restores the chip and filters when the interface
+is enabled. An administrative disable cancels any queued restart. Check
+the [adapter counters and routes](../../tools/m27/p1/README.md#usb-power-and-wake-routes)
+on hardware. A failed drain blocks qualification for system sleep.
+IOPM acknowledgment alone cannot establish that a device is ready.
+
+- XHCI at 00:14.0 carries both the keyboard used for remote tests and
+  the sole wired adapter. Its wake descriptor requires GPE 109 and the
+  EC power resource PUBS. Record the resource owner and state before
+  changing wake policy.
+- TXHC at 00:0d.0 can share GPE 109 or select 128. Its firmware can
+  return 3 or 4 for the S0 wake state. Confirm the evaluated route and
+  optional D3 power resource on the running configuration. Exercise a
+  device attached to this controller independently.
+- The lid and sleep button share GPE 23. The firmware event method reads
+  the EC and sends Device Wake to the selected device. With ACPI events
+  enabled the driver records a sequence number at that device. Verify
+  delivery separately from the lid polling path. Preserve polling when
+  notification setup fails.
+
+Both candidate builds passed offline checks. Physical validation is open.
+AppleUSBXHCIPCI owns the controllers. Measure D3 and D0 across the actual
+driver transitions, coordinate shared wake resources, and restore the
+previous masks on cancellation. Never force PCI power states behind the
+driver. The current route inspection leaves the wake masks unchanged.
+
 ### Device dependencies for the wake test
 
 Fedora enumeration identified these device paths. Capture each device’s
@@ -128,7 +164,7 @@ state before sleep. Verify the parent controller or bridge has returned
 before its children resume transfers.
 
 - [Input](0005-trackpad-i2c-hid-lynx.md) uses `I2C0.TPD0` for the Sensel
-  trackpad and `I2C1.TPL1` for the ELAN device. Verify polling and
+  trackpad and `I2C1.TPL1` for the ELAN901C touchscreen. Verify polling and
   interrupts stop before power loss. On wake require fresh reports
   from each supported device and physical pointer and button input.
 - [Audio](0006-audio-alc287-tas2781-lynx.md) spans two power domains.
