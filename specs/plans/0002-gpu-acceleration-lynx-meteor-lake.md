@@ -98,11 +98,23 @@ Boot args for the graphics stack (loader standing set): `xegfx_stage=7`,
      counter was running afterwards. The picture, the Metal check (16/16) and the redraw test
      (58 to 59 frames/s) came back each time. An earlier attempt panicked before reaching D3,
      because the test called a function the private build only had as a stub.
-  3. *Display off and on, open.* D3hot leaves the firmware's panel setup in place and does not
-     show that the display pipe can be stopped. Low-power S0 is expected to need the pipe and
-     panel off, and no driver here can set them up again yet.
+  3. *Display off and on, done in a test build (2026-12-29).* With the boot argument `xegfx_kms=1`
+     i915's own display code takes over the built-in panel the firmware lit. It reads the running
+     state at start and changes nothing until asked. The full cycle then switches the panel and
+     pipe off, shuts the display engine down (power wells, clock and buffers off, DC9 set), puts
+     the GPU in D3hot and rebuilds everything. 28 of 28 cycles worked: 20 with the display
+     asleep for 1 to 5 s each, 5 awake and 3 while drawing. Going down takes about 0.3 s and coming back
+     about 0.4 s, on the same link settings and at the same panel brightness. The Metal check
+     passed 16/16 after every group with the display asleep, the pointer returns untouched and the
+     kernel log has no display errors. One drawing run stalled for up to 4 s across its three
+     cycles; not investigated.
+     Lessons: the display firmware request must be skipped, or the start-up watchdog fires; the
+     pointer and its graphics address table entries belong to the private framebuffer driver, so
+     they are saved, switched off first and put back.
   4. *System sleep, open.* Nothing calls these steps from system sleep, so the sleep guard stays.
-     End-to-end proof needs the USB and wake work in [0007](0007-low-power-sleep.md).
+     Only a test control runs them. End-to-end proof needs the USB and wake work in
+     [0007](0007-low-power-sleep.md). Putting the panel off when only the display sleeps is not
+     hooked up either.
 - **Physical panel cadence** camera check (milestone 5).
 - **Survive sleep/wake.** The boot framebuffer carries a doze-only,
   `kIOPMPreventSystemSleep` power policy; display sleep/wake cycles pass (5/5, state 1→4,
