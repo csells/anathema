@@ -5,7 +5,7 @@ Status: **Active — goal demonstrated, reconciled 2026-12-29.** Lynx's integrat
 on the real panel: WindowServer composites through Metal on the iGPU (CompositorMetal →
 NVMTLCommandBuffer), the repeatable Metal check passes 16/16 frames (2097152 pixels,
 0 mismatches), and the desktop is reached hands-off and stays stable. The remaining work
-is reproducibility, the final scanout path, physical panel cadence, and surviving sleep
+is reproducibility, sustained 60 Hz, physical panel cadence, and surviving sleep
 (0007) — see [Remainder](#remainder).
 
 > **Approach change (important).** This plan was originally written to drive the iGPU
@@ -59,9 +59,20 @@ Boot args for the graphics stack (loader standing set): `xegfx_stage=7`,
    WindowServer a real Metal device on `7d55`; GPU submissions are logged.
 3. **✅ GPU-composited desktop.** WindowServer's composite runs on the iGPU
    (CompositorMetal), reached hands-off and stable; the Metal check passes 16/16.
-4. **🟡 Scanout to the panel.** The final handoff of the composited frame to the panel is
-   currently a CPU copy (`AnathemaFBMem`-backed console), not a native Intel page flip.
-   The picture is correct and stable; native page flips are the remaining optimization.
+4. **✅ Native page flips (2026-12-29).** The panel scans finished frames out of
+   WindowServer's own surfaces; the final CPU copy is gone. Each surface is mapped once and a
+   frame only changes the plane address. Two boots, the second with flips on from the start
+   (boot argument `xezcflip=1`): Metal check 16/16 both times, 0 late flips, 1 frame copied
+   (at startup, before the display pipe is known), 3/3 screen off/on cycles with the same
+   WindowServer. Still captures of the screen over AMT differ between flip and copy by no more
+   than between two flip captures.
+
+   | Redraw stress test | Copy | Flip |
+   | --- | --- | --- |
+   | Timer-driven, frames/s on the panel | 54.9, 54.3 | 54.9, 55.4, 56.1 |
+   | Refresh-locked, frames/s on the panel | 55.7 | 58.1, 58.0 |
+   | Kernel CPU, share of one core | 40 to 41% | 12% |
+
 5. **🟡 Physical panel cadence.** Out-of-band video captures the framebuffer, not the glass.
    Confirming the 60 Hz link reaches the panel smoothly needs a camera on the physical
    panel — a physical-presence check deferred to the operator.
@@ -72,7 +83,12 @@ Boot args for the graphics stack (loader standing set): `xegfx_stage=7`,
   external dependency; keep its revisions and artifact hashes in the private test record,
   and keep the submission branches free of its source and of any Apple binaries, local
   graphics patches or firmware blobs (hard line §2.2).
-- **Native Intel page flips** to replace the final CPU-copy scanout (milestone 4).
+- **Sustained 60 Hz.** Flips reach about 58 frames/s in the refresh-locked redraw test. The copy
+  was not the main limit; where the remaining frames go has not been measured.
+- **GPU sleep support** (owner's decision, 2026-12-29: part of finishing graphics). Power the GPU
+  down and restore the picture after a full sleep. The flip mappings are not restored after a
+  GPU reset or suspend yet, so the sleep guard stays. End-to-end proof needs the USB and wake
+  work in [0007](0007-low-power-sleep.md).
 - **Physical panel cadence** camera check (milestone 5).
 - **Survive sleep/wake.** The boot framebuffer carries a doze-only,
   `kIOPMPreventSystemSleep` power policy; display sleep/wake cycles pass (5/5, state 1→4,
