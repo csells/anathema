@@ -141,12 +141,43 @@ def _property(log, name, pattern):
     return rows[0].strip()
 
 
+def _identity(log, driver):
+    boots = re.findall(r"^boot ([\da-fA-F]{8}(?:-[\da-fA-F]{4}){3}-[\da-fA-F]{12})$", log, re.MULTILINE)
+    nodes = re.findall(rf"<class {driver}, id (0x[0-9a-f]+), registered, matched, active[,>]", log)
+    if len(boots) != 1 or len(nodes) != 1:
+        raise ValueError(f"need a single boot UUID and active {driver} service")
+    return boots[0], nodes[0]
+
+
+def check_usb_pci(log, previous=None):
+    """Decode only accesses the PCI root observed. Never infer state from a request."""
+    boot, root = _identity(log, "AnathemaPCIRoot")
+    result = {}
+    for controller in ("XHCI", "TXHC"):
+        text = _property(log, "Anathema PCI " + controller,
+                         r'"PMCSR 0x[0-9a-f]+ changes [0-9]+ history [0-9a-f]{8}"')
+        _, reg, _, count, _, history = text[1:-1].split()
+        reg, count = int(reg, 16), int(count)
+        history = history.lstrip("0")
+        if (reg < 0x44 or reg > 0xfc or reg % 4 or count > 0xffffffff or
+                len(history) != min(count, 8) or not re.fullmatch("[1-9]*", history) or
+                any(a == b for a, b in zip(history, history[1:]))):
+            raise ValueError(f"{controller} invalid PMCSR trace")
+        if previous is not None:
+            old_boot, old_root, old_reg, old_count, old_history = previous[controller]
+            if (old_boot, old_root, old_reg) != (boot, root, reg):
+                raise ValueError(f"{controller} boot or controller changed")
+            # Require only the exact four new observations, including both
+            # readbacks. A wrapped or incomplete interval is inconclusive.
+            if count != old_count + 4 or history != (old_history + "8451")[-8:]:
+                raise ValueError(f"{controller} missing a fresh D3 and D0 request/readback pair")
+        result[controller] = boot, root, reg, count, history
+    return result
+
+
 def check_ure(log, previous=None):
     """Require one active driver in one boot. Prove an adapter cycle only."""
-    boots = re.findall(r"^boot ([\da-fA-F]{8}(?:-[\da-fA-F]{4}){3}-[\da-fA-F]{12})$", log, re.MULTILINE)
-    nodes = re.findall(r"<class AnathemaURE, id (0x[0-9a-f]+), registered, matched, active[,>]", log)
-    if len(boots) != 1 or len(nodes) != 1:
-        raise ValueError("need a single boot UUID and active AnathemaURE service")
+    boot, node = _identity(log, "AnathemaURE")
     _property(log, "URE power registered", "Yes")
     _property(log, "URE asleep", "No")
     _property(log, "URE power errors", "0")
@@ -156,7 +187,7 @@ def check_ure(log, previous=None):
         raise ValueError("unpaired adapter power or restore count")
     if downs or '"URE last drain"' in log:
         _property(log, "URE last drain", "Yes")
-    evidence = boots[0], nodes[0], downs
+    evidence = boot, node, downs
     if previous is not None and evidence != (previous[0], previous[1], previous[2] + 1):
         raise ValueError("expected one adapter cycle on the same boot and driver instance")
     return evidence
@@ -220,7 +251,11 @@ if __name__ == "__main__":
     parser.add_argument("--ure", type=Path, help="boot UUID and ioreg for the wired USB adapter")
     parser.add_argument("--ure-after", type=Path, help="same service after one adapter power cycle")
     parser.add_argument("--routes", type=Path, help="P1 platform wake properties with ACPI events off")
+    parser.add_argument("--usb-pci", type=Path, help="boot UUID and PCI root trace")
+    parser.add_argument("--usb-pci-after", type=Path, help="PCI root trace after one cycle")
     args = parser.parse_args()
+    if args.usb_pci_after and not args.usb_pci:
+        parser.error("--usb-pci-after requires --usb-pci")
     if args.ure_after and not args.ure:
         parser.error("--ure-after requires --ure")
     if args.lid_trace and not args.reopen:
@@ -246,6 +281,12 @@ if __name__ == "__main__":
                     print(f"First closed and reopened samples were {delta} s apart")
                 print("One lid cycle observed. System sleep requires separate evidence.")
         print("P1 loader records match")
+        if args.usb_pci:
+            trace = check_usb_pci(args.usb_pci.read_text())
+            print("Both USB PMCSR traces found. Device transitions need a second capture.")
+            if args.usb_pci_after:
+                check_usb_pci(args.usb_pci_after.read_text(), trace)
+                print("Both controllers have D3 and D0 requests and readbacks. Residency unverified.")
         if args.ure:
             adapter = check_ure(args.ure.read_text())
             print(f"USB Ethernet power registered, {adapter[2]} paired cycles")

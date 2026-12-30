@@ -1,6 +1,6 @@
 import unittest
 
-from verify import check_routes, check_ure
+from verify import check_routes, check_ure, check_usb_pci
 
 
 URE = """boot 12345678-1234-1234-1234-123456789abc
@@ -40,3 +40,29 @@ class USBPowerTests(unittest.TestCase):
                 check_routes(ROUTES.replace(change, "unknown"))
         with self.assertRaises(ValueError):
             check_routes(ROUTES + ROUTES)
+
+
+PCI = URE.split('  |')[0].replace("AnathemaURE", "AnathemaPCIRoot") + '''
+  | "Anathema PCI XHCI" = "PMCSR 0x84 changes 1 history 00000001"
+  | "Anathema PCI TXHC" = "PMCSR 0x74 changes 1 history 00000001"
+'''
+
+
+class USBPCITraceTests(unittest.TestCase):
+    def test_fresh_readbacks(self):
+        prev = check_usb_pci(PCI)
+        good = PCI.replace("1 history 00000001", "5 history 00018451")
+        check_usb_pci(good, prev)
+        for key, replacement in (("0x84", "0x44"), ("9abc", "9abd"), ("0x100", "0x101"),
+                                 ("8451", "8951"), ("8451", "8459"), ("8451", "8541"),
+                                 ("8451", "8888"), ("18451", "28451"), ("TXHC", "XHCI")):
+            with self.subTest(key=key, value=replacement), self.assertRaises(ValueError):
+                check_usb_pci(good.replace(key, replacement, 1), prev)
+        for bad in (PCI, PCI + good, good.replace("5 history", "15 history")):
+            with self.assertRaises(ValueError):
+                check_usb_pci(bad, prev)
+
+    def test_rolling_history(self):
+        before = PCI.replace("1 history 00000001", "9 history 84518451")
+        after = before.replace("9 history", "13 history")
+        check_usb_pci(after, check_usb_pci(before))

@@ -79,6 +79,7 @@ Newest first. One line per milestone, finding or fix, with the date. Link commit
 
 ### 2026-12-29
 
+- Added an opt-in P1 PCI power trace for both USB controllers. It distinguishes writes, readbacks and inaccessible hardware. Host tests and both linkers passed. Controller transitions remain untested on hardware.
 - P1 USB Ethernet drain and restore callbacks and ACPI wake route inspection built with both toolchains. The two single-driver collections passed linker comparison and loader checks. Hardware verification, controller D3, wake arming and low-power S0 entry remain open.
 - Mapped the P1 sleep requirements to the Fedora device tree. I2C0, I2C1 and I2C4 host the input devices and speaker amplifiers. RP08 is the bridge upstream of the BE200. [Plan 0007](specs/plans/0007-low-power-sleep.md) separates controller restoration from functional recovery.
 - Integrated P1 AC timeout paused framebuffer refresh across two reads 71 seconds apart. Display wake and Metal passed, with one pre-existing GPU timeout and no increase. Saved profiles matched after restoration. System residency and resume counters stayed zero. See [0007](specs/plans/0007-low-power-sleep.md) for the capture limitation and remaining work.

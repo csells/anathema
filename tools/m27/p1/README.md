@@ -120,6 +120,35 @@ on the lid and sleep button devices before and after each physical test.
 A changed sequence indicates a Device Wake notification. Require separate
 proof of actual suspend, the wake source and measured residency.
 
+### Observe USB controller transitions
+
+First boot the trace-capable platform driver alone. Then add only
+`anusbtrace=1` to the arguments. It is off by default. On bus zero the
+probe checks the Intel IDs and xHCI class and walks each conventional
+PCI capability list once. After that it records accesses through the root
+bridge. Reading the trace does not touch hardware.
+
+```sh
+{
+  printf 'boot %s\n' "$(sysctl -n kern.bootsessionuuid)"
+  ioreg -r -c AnathemaPCIRoot -d 1 -l -w0
+} > pci.txt
+python3 tools/m27/p1/verify.py boot.log --lid-mode policy --lid lid.txt --usb-pci pci.txt
+```
+
+Expect two PMCSR offsets and histories. A history holds the last eight
+changes in access type or state, oldest first, padded with zeroes. Digits
+1–4 represent reads of D0–D3, 5–8 represent writes requesting D0–D3,
+and 9 marks an inaccessible low byte. Consecutive identical accesses
+collapse. The change count distinguishes a new sequence from old history.
+Missing records can also mean a driver bypassed the root bridge.
+
+When a system transition is safe, collect a second sample and add
+`--usb-pci-after pci-after.txt`. The conservative check expects exactly
+four new observations (8451) per controller on the same boot and root.
+Other sequences need inspection. A D3 readback alone cannot prove D3cold,
+wake capability, elapsed residency or successful USB traffic after wake.
+
 ## System sleep prerequisites
 
 The loader scans AML for the name `_S3`. The P1 firmware puts the definition

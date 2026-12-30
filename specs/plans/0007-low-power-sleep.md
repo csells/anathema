@@ -157,6 +157,14 @@ driver transitions, coordinate shared wake resources, and restore the
 previous masks on cancellation. Never force PCI power states behind the
 driver. The current route inspection leaves the wake masks unchanged.
 
+The platform expert currently substitutes D0 when it cannot evaluate
+`_PSC` and returns success even when a `_PSx` call fails. Neither result
+can demonstrate controller power state. The optional
+[PCI trace](../../tools/m27/p1/README.md#observe-usb-controller-transitions)
+records power requests and readbacks separately for the two P1 USB
+controllers. It passed host and loader checks. Confirm the actual access
+path before relying on it and leave inaccessible device states unknown.
+
 ### Device dependencies for the wake test
 
 Fedora enumeration identified these device paths. Capture each device’s

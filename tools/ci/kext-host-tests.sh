@@ -42,6 +42,7 @@ one AnathemaURE test.cpp
 one AnathemaACPIPlatform tests/ranges_test.cpp
 one AnathemaACPIPlatform tests/irq_test.cpp
 one AnathemaACPIPlatform tests/wake_route_test.cpp -isystem acpica/include
+one AnathemaACPIPlatform tests/usb_power_test.cpp
 one AnathemaACPIPlatform tests/lynx_gpu_test.cpp
 
 echo "== AnathemaACPIPlatform/ssealign/tests/run.sh"
