@@ -34,7 +34,7 @@ and kernel headers. Select the following options as needed.
 | Option | What to check |
 | --- | --- |
 | `M27_CPUS=0 M27_HWP=1` | Leave out the single-CPU limit and set `anxhwp=2`. With the `xnosmt` marker, require 16 online CPUs and 16 request readbacks. This does not measure clock speed. |
-| `M27_NET=1 M27_NET_URE=1 M27_NET_URE_DRIVER=1` | Include Apple CDC support and the vendor-mode RTL8153 driver. Verify which service owns the interface. |
+| `M27_NET=1 M27_NET_URE_DRIVER=1` | Include the vendor-mode RTL8153 driver. Verify which service owns the interface. The separate `M27_NET_URE=1` option adds Apple CDC drivers. |
 | `M27_FBMEM=1` | On this panel and PCI identity, expect `AnathemaFBMem bytes` to be 36864000. This describes boot console memory only. |
 | `M27_NODGPUFB=1` | Restrict IONDRVSupport matching to VGA on muxless systems. Separately, `lynx_nodgpu=1` filters the inactive discrete PCI device only with matching hardware and an active Intel display. |
 | `M27_LAPTOP=0 M27_LID=observe` | Probe EC and lid without sending clamshell events. Optional `M27_LPS0_METRICS=1` adds firmware constraints and the LPIT counter. |
@@ -89,3 +89,34 @@ Exercise USB keyboard and mouse input. Check wired speed and bidirectional
 transfers with matching hashes. Record the parent controller of each
 device. On the test P1 the adapter and keyboard both used 00:14.0.
 A device on 00:0d.0 is still needed to exercise that controller separately.
+
+## Hardware run on 2026-12-31
+
+The parent code at `51cf9625` and driver revision `94affe67` produced the
+boot files for this run. Both collection linkers agreed on all 106 kexts
+and the 417,322-byte plist. We used the Mac-built EFI and the following
+step 70 options after the earlier lid tests.
+
+```sh
+export LC_ALL=C M27_NET=1 M27_NET_URE_DRIVER=1 M27_CPUS=0 M27_HWP=1
+export M27_FBMEM=1 M27_NODGPUFB=1 M27_LID=policy M27_LPS0_METRICS=1
+```
+
+| File | SHA-256 |
+| --- | --- |
+| BOOTX64.EFI | `b43e3d917c2f229849f315be3134cb7d8e4e6e49f901140b673f93714c9a2db5` |
+| xkc.bin | `f9fb4adc8dd284a635e5ee61ac0e6cda0d8017689ecfc36719fdb87739e8410d` |
+| xcp3.bin | `dd70fed4a69d2612fc7279a058ac4b873037029624afd89c1289ed8236553a04` |
+
+We used the existing ESP, system volume and its trust cache. The collection
+hash depends on those inputs. The [test image exceptions](../../../PROGRESS.md#2026-12-31)
+still apply. No XeGfx kext loaded. An existing helper mapped a private
+Vulkan library. This run establishes boot framebuffer output only.
+
+The loader checks above passed. The lid reported open and the driver read
+46 firmware targets. The test did not exercise lid movement or system sleep.
+The optional USB power trace was off. IONDRVFramebuffer drove the desktop
+at 3840 × 2400. The console size was 36,864,000 bytes. The KVM mouse moved
+and clicked. A KVM Shift tap changed the modifier flags and reset the HID
+idle timer. RTL8153 negotiated 1000baseT full duplex. All 200 pings
+returned and a 300 MiB file matched its SHA-256 in both directions.
