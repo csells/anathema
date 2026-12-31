@@ -337,6 +337,7 @@ remove_homebrew() {
     done < "$STATE/prefix.txt"
     rm -rf "$HOME/Library/Caches/Homebrew" "$HOME/Library/Logs/Homebrew"
     for d in $(awk '$1 == "new" { print $3 }' "$STATE/prefix.txt"); do [ ! -d "$PREFIX/$d" ] || { say "Kept, because packages put settings or data in it: $PREFIX/$d"; }; done
+    [ ! -d "$HOME/.homebrew" ] || say "Kept, your own Homebrew settings: $HOME/.homebrew"
     as_root rm -f "$STATE/prefix.txt" "$STATE/folders.txt" "$STATE/homebrew-done"
 }
 

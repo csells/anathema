@@ -68,8 +68,9 @@ node, ffmpeg, go, rust. The large ones take hours.
 ```
 
 It removes the files it installed and nothing else, and asks separately about Homebrew. Settings and data that Homebrew's
-packages keep in `/usr/local/etc` and `/usr/local/var` stay, and it names them (`ca-certificates` for example). Tools or an Xcode that were there
-before are never touched: if there are any, the script says so and stops.
+packages keep in `/usr/local/etc` and `/usr/local/var` stay, and it names them (`ca-certificates` for example). So do your own
+Homebrew settings in `~/.homebrew`, and `~/.bundle`, which `brew test` fills and other Ruby programs use too. Tools or an Xcode
+that were there before are never touched: if there are any, the script says so and stops.
 
 ## Without questions
 

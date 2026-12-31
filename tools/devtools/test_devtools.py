@@ -380,6 +380,7 @@ class DevTools(unittest.TestCase):
         self.write("root/usr/local/etc/jq.conf", "mine")
         os.makedirs(self.root + "/usr/local/lib/pkgconfig/empty")
         self.write("home/Library/Caches/Homebrew/x", "x")
+        self.write("home/.homebrew/trust.json", "{}")
         self.write("root/Library/Developer/CommandLineTools/usr/lib/mine", "mine")
         out = self.run_("--uninstall", inp="y\n")
         now = tree(self.root)
@@ -391,6 +392,8 @@ class DevTools(unittest.TestCase):
         self.assertIn("usr/lib/mine", out)
         self.assertNotIn("No such file", out)
         self.assertFalse(os.path.exists(self.t + "/home/Library/Caches/Homebrew"))
+        self.assertIn("home/.homebrew", out)
+        self.assertTrue(os.path.exists(self.t + "/home/.homebrew/trust.json"))
         self.run_("--uninstall", inp="")           # harmless a second time
 
     def test_uninstall_keeps_homebrew_unless_asked(self):
