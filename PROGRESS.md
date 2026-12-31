@@ -76,6 +76,10 @@ These were in the status table before. They have been tried in QEMU and on the m
 
 Newest first. One line per milestone, finding or fix, with the date. Link commits or pull requests where you can.
 
+### 2026-12-30
+
+- `tools/devtools/install.sh` adds Apple's Command Line Tools 26.6 to an installed Anathema, after Apple's licence is shown and accepted, and sets up Homebrew if wanted. Tried in VMs on installed 0.1.4 and 0.1.5: C, C++ and Swift compile, git, make and python3 run, uninstall takes the tools away again. Homebrew doesn't run on 0.1.5 and older (its sandbox check fails there); with the newer AnathemaSandbox from `agent/drivers-020` it installed and built packages in a VM. These are programs made for macOS 26: the user adds them by choice, none of them is in the images, the releases or this repository. Not tried on a real PC yet
+
 ### 2026-12-27
 
 - usb stick for developers: `install-to-disk.sh diskNsM` now refuses a drive that holds any partition besides the target, its EFI partition and the stick's own, before it erases anything: erasing one partition with diskutil can drop a Windows recovery partition's entry from the partition table (found by Knaphixis on an HP laptop, reproduced in macOS 27.3 VMs). Seen in 27.3 in two VMs with simulated drives: 19 of 19 such drives refused, tables and samples of the other partitions unchanged; a drive with only an EFI partition and the target still installs (copy step shortened). Known and older than this: whole-drive mode erases first and then stops when the stick's EFI partition is larger than the 200 MiB one diskutil makes. The graphical installer doesn't use this script.
