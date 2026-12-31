@@ -30,7 +30,7 @@ exports:
 FAKES = {
     "uname": 'case $1 in -m) echo ${T_MACHINE:-x86_64} ;; *) echo Darwin ;; esac',
     "sw_vers": "echo ${T_VERSION:-27.3}",
-    "id": 'case $1 in -u) echo ${T_UID:-501} ;; *) echo ${T_GROUPS:-staff admin} ;; esac',
+    "id": 'case $1 in -u) echo ${T_UID:-$(command -p id -u)} ;; *) echo ${T_GROUPS:-staff admin} ;; esac',
     "sudo": 'echo "$*" >> "$T/sudo.log"; [ "$1" != -v ] || exit ${T_NOPASSWORD:-0}; [ "$1" != -n ] || { [ -z "$T_NOPASSWORD" ] || exit 1; shift; }; [ "$1" != -- ] || shift; exec "$@"',
     "shasum": 'shift 2; exec sha256sum "$@"',   # Linux may lack it
     "chown": ":", "chgrp": ":", "sleep": 'case $1 in 50) exec /bin/sleep 1 ;; esac',
@@ -62,6 +62,7 @@ case $1 in
     printf '   Status: %s\\n    3. Apple Root CA\\n           %s\\n             %s\\n' "$s" "$(echo $r | cut -c1-40 | sed 's/../& /g')" "$(echo $r | cut -c41- | sed 's/../& /g')" ;;
 --expand-full)
     [ -z "$T_ABORT" ] || { kill -TERM $(cat "$HOME/Library/Caches/AnathemaDevTools/lock/pid"); /bin/sleep 1; }
+    [ -z "$T_FILLS_UP" ] || { mkdir "$3"; echo "Could not unarchive"; exit 1; }
     mkdir -p "$3/Payload/Library/Developer"; cp -RPp "$T/pay/$(basename "$2")" "$3/Payload/Library/Developer/CommandLineTools" ;;
 esac'''.replace("ROOT_CA", ROOT_CA),
 }
@@ -279,6 +280,14 @@ class DevTools(unittest.TestCase):
         self.nothing()
         self.assertEqual(self.log("curl.log"), "")
 
+    def test_disk_fills_up_while_unpacking(self):
+        out = self.run_(rc=1, FILLS_UP=1)
+        self.assertIn("unpacking tools.pkg failed. Nothing was installed.", out)
+        self.assertIn("8000 MB are needed", out)
+        self.assertFalse(os.path.exists(self.root + "/Library/Developer"))
+        self.assertTrue(os.path.exists(self.t + "/home/Library/Caches/AnathemaDevTools/tools.pkg"))
+        self.run_(inp="y\n")
+
     # ---- signatures
 
     def test_signature(self):
@@ -362,11 +371,15 @@ class DevTools(unittest.TestCase):
     # ---- undo
 
     def test_uninstall(self):
+        os.makedirs(self.root + "/usr/local/share/an empty one of the user's")
+        self.before = tree(self.root)
         self.run_()
         # a package brew installed, and a file of the user's own
         self.write("root/usr/local/Cellar/jq/1/bin/jq", "x")
         os.symlink("../Cellar/jq/1/bin/jq", self.root + "/usr/local/bin/jq")
         self.write("root/usr/local/etc/jq.conf", "mine")
+        os.makedirs(self.root + "/usr/local/lib/pkgconfig/empty")
+        self.write("home/Library/Caches/Homebrew/x", "x")
         self.write("root/Library/Developer/CommandLineTools/usr/lib/mine", "mine")
         out = self.run_("--uninstall", inp="y\n")
         now = tree(self.root)
@@ -376,6 +389,8 @@ class DevTools(unittest.TestCase):
         self.assertEqual(now, self.before)
         self.assertIn("jq.conf" if "jq.conf" in out else "usr/local/etc", out)
         self.assertIn("usr/lib/mine", out)
+        self.assertNotIn("No such file", out)
+        self.assertFalse(os.path.exists(self.t + "/home/Library/Caches/Homebrew"))
         self.run_("--uninstall", inp="")           # harmless a second time
 
     def test_uninstall_keeps_homebrew_unless_asked(self):

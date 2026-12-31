@@ -56,8 +56,9 @@ Apple's signature on each package is checked before anything is unpacked.
 
 [Homebrew's support page](https://docs.brew.sh/Support-Tiers) puts Intel in Tier 3: it "has stopped building new bottles for
 Intel systems, and will remove the ability to run Homebrew on Intel systems in or after September 2027". On 30 December 2026
-about 1,100 formulae have a ready-made package for every system and 2,900 one for Intel; for about 4,600 there is none, and
-brew builds them here. Ready-made for example: jq, tree, htop. Built here: xz, ripgrep, openssl@3, python@3.14, cmake, git,
+1,106 formulae have a ready-made package for every system and 2,940 one for Intel; for 4,598 there is none, and brew builds
+them here (counted that day in Homebrew's own list, <https://formulae.brew.sh/api/formula.json>: the 8,644 formulae that are
+not disabled, by their bottle files; the two lists above are from the same count). Ready-made for example: jq, tree, htop. Built here: xz, ripgrep, openssl@3, python@3.14, cmake, git,
 node, ffmpeg, go, rust. The large ones take hours.
 
 ## Undo
@@ -66,7 +67,8 @@ node, ffmpeg, go, rust. The large ones take hours.
 /bin/bash "/Library/Application Support/Anathema Developer Tools/install.sh" --uninstall
 ```
 
-It removes the files it installed and nothing else, and asks separately about Homebrew. Tools or an Xcode that were there
+It removes the files it installed and nothing else, and asks separately about Homebrew. Settings and data that Homebrew's
+packages keep in `/usr/local/etc` and `/usr/local/var` stay, and it names them (`ca-certificates` for example). Tools or an Xcode that were there
 before are never touched: if there are any, the script says so and stops.
 
 ## Without questions

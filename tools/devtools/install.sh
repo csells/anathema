@@ -154,7 +154,7 @@ license_step() {
 # As root, on root's own copy: between this check and unpacking nobody else can change the file.
 checked_copy() {
     local out
-    as_root cp "$CACHE/$1" "$WORK/$1" || die 1 "copying $1 failed."
+    as_root cp "$CACHE/$1" "$WORK/$1" || broke "copying $1"
     [ "$(as_root cat "$WORK/$1" | sha)" = "$(field "$1" 3)" ] || die 1 "$1 changed after the download. Nothing was installed."
     out=$(as_root pkgutil --check-signature "$WORK/$1") || die 1 "$1 has no valid signature. Nothing was installed."
     printf '%s\n' "$out" | grep -qx ' *Status: signed Apple Software' &&
@@ -182,10 +182,16 @@ find({ no_chdir => 1, wanted => sub {
 } }, $ARGV[0]);
 die "no .tbd files\n" unless $n; print "$c of $n library lists made readable\n";'
 
+broke() {
+    die 1 "$1 failed. Nothing was installed." \
+        "$(df -Pk "$CACHE" | awk 'NR == 2 { print int($4 / 1000) }') MB are free now, $UNPACK_MB MB are needed." \
+        "The downloads are kept: paste the line again to go on."
+}
+
 unpack() {
     say "unpacking $1"
     checked_copy "$1"
-    as_root pkgutil --expand-full "$WORK/$1" "$WORK/$1.d" || die 1 "unpacking $1 failed."
+    as_root pkgutil --expand-full "$WORK/$1" "$WORK/$1.d" || broke "unpacking $1"
     as_root rm -f "$WORK/$1"
     as_root test -d "$WORK/$1.d/Payload/Library/Developer/CommandLineTools" || die 1 "$1 has not the expected content."
 }
@@ -195,7 +201,7 @@ install_tools() {
     step "Downloading from Apple"
     for n in tools.pkg sdk26.pkg swiftold.pkg sdk27.pkg; do fetch $n; done
     step "Installing (some minutes)"
-    [ -d "$DEV" ] || as_root install -d -m 755 "$DEV" || die 1 "$DEV can't be made."
+    [ -d "$DEV" ] || { MADE=1; as_root install -d -m 755 "$DEV"; } || die 1 "$DEV can't be made."
     as_root rm -rf "$WORK"; as_root install -d -m 700 "$WORK" || die 1 "$WORK can't be made."
     unpack tools.pkg; unpack sdk26.pkg; unpack swiftold.pkg; unpack sdk27.pkg
     as_root mv "$WORK/tools.pkg.d/$p" "$WORK/new" &&
@@ -251,6 +257,8 @@ install_homebrew() {
     step "Homebrew"
     for d in $NEW_DIRS; do [ ! -L "$PREFIX/$d" ] || die 1 "$PREFIX/$d is a link. Homebrew was not installed."; done
     if [ ! -f "$STATE/prefix.txt" ]; then
+        # --uninstall leaves the folders alone that are there now, also empty ones
+        [ ! -d "$PREFIX" ] || as_root find "$PREFIX" -type d | as_root tee "$STATE/folders.txt" > /dev/null || die 1 "writing $STATE/folders.txt failed."
         # mode, owner and group of what was there, "new" for what wasn't: --uninstall puts it back
         for d in $NEW_DIRS; do
             if [ -d "$PREFIX/$d" ]; then perl -e 'my @s = stat $ARGV[0] or die; printf "%o %d:%d %s\n", $s[2] & 07777, @s[4, 5], $ARGV[1]' "$PREFIX/$d" "$d"; else echo "new - $d"; fi
@@ -320,10 +328,16 @@ remove_homebrew() {
     while read -r mode own d; do
         [ -d "$PREFIX/$d" ] || continue
         if [ "$mode" = new ]; then as_root find "$PREFIX/$d" -depth -type d -empty -delete
-        else as_root chown "$own" "$PREFIX/$d" && as_root chmod "$mode" "$PREFIX/$d"; fi
+        else
+            # folders brew made in there are the user's; root's own stay
+            as_root perl -MFile::Find -e 'my ($list, $uid, $top) = @ARGV; open F, "<", $list or die "$list: $!\n"; chomp(my @k = <F>); my %k = map { $_ => 1 } @k;
+                finddepth({ no_chdir => 1, wanted => sub { my @s = lstat $_; rmdir $_ if -d _ && $s[4] == $uid && !$k{$_} } }, $top)' "$STATE/folders.txt" "$(id -u)" "$PREFIX/$d"
+            as_root chown "$own" "$PREFIX/$d" && as_root chmod "$mode" "$PREFIX/$d"
+        fi
     done < "$STATE/prefix.txt"
-    for d in $(awk '$1 == "new" { print $3 }' "$STATE/prefix.txt"); do [ ! -d "$PREFIX/$d" ] || say "Kept, because it has files in it: $PREFIX/$d"; done
-    as_root rm -f "$STATE/prefix.txt" "$STATE/homebrew-done"
+    rm -rf "$HOME/Library/Caches/Homebrew" "$HOME/Library/Logs/Homebrew"
+    for d in $(awk '$1 == "new" { print $3 }' "$STATE/prefix.txt"); do [ ! -d "$PREFIX/$d" ] || { say "Kept, because packages put settings or data in it: $PREFIX/$d"; }; done
+    as_root rm -f "$STATE/prefix.txt" "$STATE/folders.txt" "$STATE/homebrew-done"
 }
 
 uninstall() {
@@ -337,6 +351,7 @@ uninstall() {
     fi
     remove_tools
     [ -f "$STATE/prefix.txt" ] || [ -f "$STATE/files.txt" ] || as_root rm -rf "$STATE"
+    as_root rmdir "$DEV" 2> /dev/null       # only if nothing is in it
     rm -rf "$CACHE"
     step "Done"
 }
@@ -345,12 +360,13 @@ uninstall() {
 
 cleanup() {
     [ -z "$KEEPALIVE" ] || kill "$KEEPALIVE" 2> /dev/null
-    [ -z "$LOCKED" ] || { ! sudo -n -- test -d "$WORK" 2> /dev/null || sudo -n -- rm -rf "$WORK"; rm -f "$CACHE/lock/pid"; rmdir "$CACHE/lock"; }
+    [ -z "$LOCKED" ] || { ! sudo -n -- test -d "$WORK" 2> /dev/null || sudo -n -- rm -rf "$WORK"
+        [ -z "$MADE" ] || sudo -n -- rmdir "$DEV" 2> /dev/null; rm -f "$CACHE/lock/pid"; rmdir "$CACHE/lock" 2> /dev/null; }
 }
 
 main() {
     PATH=$SAFE_PATH; export PATH LC_ALL=C; umask 022
-    ACCEPT= ACCEPT_SHA= BREW= UNINSTALL= KEEPALIVE= LOCKED=
+    ACCEPT= ACCEPT_SHA= BREW= UNINSTALL= KEEPALIVE= LOCKED= MADE=
     while [ $# -gt 0 ]; do
         case $1 in
             --accept-license) ACCEPT=1 ;;
