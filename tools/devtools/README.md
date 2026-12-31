@@ -12,6 +12,9 @@ about 9 GB free while it works and downloads 1 GB. If it is interrupted, paste t
 **You add this yourself, by your own choice.** These are Apple's developer tools 26.6, programs made for macOS 26. Nothing
 of them is in Anathema's images, its installer, its releases or this repository, and no file of macOS 27.3 is replaced.
 
+**An optional add-on, tried only in virtual machines so far** (installed Anathema 0.1.4 and 0.1.5), not on a real PC. Homebrew needs
+an Anathema release newer than 0.1.5.
+
 ## What you get
 
 | | |
