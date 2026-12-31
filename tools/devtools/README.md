@@ -41,8 +41,8 @@ Apple's signature on each package is checked before anything is unpacked.
 ## What doesn't work
 
 - `lldb`.
-- Homebrew on Anathema older than 0.2.0: `brew` stops at its own sandbox check. The script tests that. On an older version
-  it installs the tools and says what is missing.
+- Homebrew on Anathema 0.1.5 and older: `brew` stops at its own sandbox check, so it needs a newer Anathema. The script tests
+  that. Where the check fails it installs only the tools and says so.
 - Swift packages that insist on the 27 SDK when built from source: age-plugin-se, bluetoothconnector, fx-upscale,
   licenseplist, swiftformat, xcodes, yap.
 - Formulae that need the full Xcode and have no ready-made package for Intel: asccli, ascelerate, blueutil, ccmux,
@@ -76,7 +76,7 @@ that were there before are never touched: if there are any, the script says so a
 
 `--accept-license` works only together with `--license-sha256 SUM`, the sum of the text you accepted before; the text is still
 printed. `--homebrew yes` or `no` answers the other question. Exit codes: 1 failed, 2 wrong option, 3 licence not accepted,
-4 other tools are there, 5 tools installed but this Anathema is too old for Homebrew.
+4 other tools are there, 5 tools installed, but this version of Anathema can't run Homebrew yet.
 
 ## Tests
 

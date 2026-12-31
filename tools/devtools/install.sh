@@ -434,8 +434,8 @@ X
     say "Remove it again with:  /bin/bash \"$STATE/install.sh\" --uninstall"
     case $want in
         yes) say "Try:  brew install jq" ;;
-        old) say "Homebrew was not installed: this version of Anathema is too old for it, it needs Anathema 0.2.0."
-             say "After updating, paste the line again:"; say "  $LINE"; return 5 ;;
+        old) say "Homebrew was not installed: this version of Anathema can't run it yet."
+             say "Update Anathema, then paste the line again:"; say "  $LINE"; return 5 ;;
         *) case $brew in none|begun) say "For Homebrew paste the line again:"; say "  $LINE" ;; esac ;;
     esac
 }

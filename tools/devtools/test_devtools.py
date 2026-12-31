@@ -213,8 +213,8 @@ class DevTools(unittest.TestCase):
 
     def test_too_old_for_brew(self):
         out = self.run_(inp="AGREE\n", rc=5, OLD_SANDBOX=1)
-        self.assertIn("too old", out)
-        self.assertIn("0.2.0", out)
+        self.assertIn("this version of Anathema can't run it yet", out)
+        self.assertIn("Update Anathema, then paste the line again", out)
         self.assertTrue(os.path.exists(self.clt))
         self.assertFalse(os.path.exists(self.root + "/usr/local/bin"))
         self.run_(inp="y\n")
