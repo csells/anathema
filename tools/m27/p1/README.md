@@ -23,6 +23,36 @@ The CPU control intentionally reports a pixel difference. It must catch
 exactly one. Record the probe SHA-256 and copy the x86_64 executable to
 the logged-in test session.
 
+### Reproducing the P1 comparison
+
+Export the parent revision and the exact commit recorded by
+`git ls-tree HEAD tools/m27/kext` separately. An archive of the parent
+alone omits the driver sources. Record the Rust and Clang versions, SDK,
+kernel, collection inputs and all active bundle executable and plist hashes.
+Build the loader with `tools/build-loader.sh --locked`.
+
+For the portable driver comparison export `LC_ALL=C` before the build.
+The shell expands `obj/*.o` in locale order. The same 178 ACPI objects
+linked in a different order produced a different binary. To match the
+tested collection, use the 27.3 SDK and these Clang versions for the
+corresponding Anathema drivers.
+
+| Clang | Drivers |
+| --- | --- |
+| 22.1.8 | USBMap, ACPIPlatform, URE, HDA, TAS, WiFi, I2CHID, Platform, FBMem, HWP |
+| 23.1.8 | Sandbox, EM, RGE, BGE, AQ, PS2, AMDGPIO, AMFI |
+
+Rebuild consumers of shared headers together. In particular, the amplifier
+and touch drivers both compile the I²C transfer routine.
+
+The test collection embedded only `iwlwifi-gl-c0-fm-c0-90.ucode` and
+`iwlwifi-gl-c0-fm-c0.pnvm` in the Intel driver. For a direct driver
+comparison, point `IWL_FW_DIR` at a directory containing just those verified
+files and leave `IWL_FW` unset. The full portable pipeline normally stages
+more cards. Its firmware inventory and binary size will differ.
+
+### Collection preflight
+
 Keep a verified loader, collection, arguments, marker files and wired recovery
 path. Record SHA-256 for each candidate, the boot volume and the GPU backend.
 Change one feature per boot. Stop and restore the preceding working pair on
@@ -43,8 +73,12 @@ P1_XKC=stick/xkc.bin P1_XCP3=stick/xcp3.bin \
 
 ## Hardware sequence
 
-1. Verify the EFI alone first. The P1 used the optional `xnosmt` and
-   `xlidopen` files in the loader directory. The latter forces an open lid.
+1. Verify the EFI alone first against a compatible collection. The faster
+   kernel map path exposed a boot panic with an older external framebuffer
+   whose timer could reach an uninitialized GPU lock. Verify the driver
+   pairing before changing the EFI and keep the previous pair for recovery.
+   Early boots used the optional `xnosmt` and `xlidopen` files. The latter
+   forces an open lid and must be absent for physical lid tests.
    Check the fresh ESP boot log, 16 online CPUs, WindowServer, Finder,
    internal display, a key event and USB Ethernet traffic. Identify the
    parent PCI controller for each device. To demonstrate both controllers,

@@ -1,12 +1,11 @@
 # 0002 — GPU acceleration for macOS 27 on Lynx (Meteor Lake Xe-LPG)
 
-Status: **Active — goal demonstrated, reconciled 2026-12-29.** Lynx's integrated GPU
-(`8086:7d55`, Meteor Lake Xe-LPG) now drives a **GPU-composited Metal Finder desktop**
-on the real panel: WindowServer composites through Metal on the iGPU (CompositorMetal →
-NVMTLCommandBuffer), the repeatable Metal check passes 16/16 frames (2097152 pixels,
-0 mismatches), and the desktop is reached hands-off and stays stable. The remaining work
-is reproducibility, sustained 60 Hz, physical panel cadence, and surviving sleep
-(0007) — see [Remainder](#remainder).
+Status: **Active, 2026-12-31.** The P1 reached a GPU-composited Finder desktop on
+Meteor Lake Xe-LPG (`8086:7d55`) using private drivers. The Metal probe read back
+16/16 frames correctly. That result covers the probe's 2,097,152 pixels. App
+compatibility, sustained presentation, recovery and system sleep remain open.
+The results below span several builds. Repeat them together on the same
+release build without test hooks before qualifying it.
 
 > **Approach change (important).** This plan was originally written to drive the iGPU
 > with *our own* framebuffer/accelerator/Metal layer (`AnathemaFB` / `AnathemaGA` /
@@ -30,16 +29,15 @@ panel (hard line §2.4).
 
 - **GPU-composited desktop.** A backend sample of the running desktop shows the
   compositor path as CompositorMetal → the Metal driver's command buffers, not the
-  software compositor. The desktop is reached hands-off and runs stably.
+  software compositor. Check the backend again on each boot. If WindowServer
+  starts before the GPU is ready it can select software rendering.
 - **Metal on the iGPU.** The repeatable Metal check (`tools/m27/p1/`, `metal-check`)
   passes 16/16 frames, 2097152 pixels, 0 mismatches, on the real `7d55`.
-- **Display link at panel rate.** The Intel framebuffer had no vblank interrupt and ran a
-  software 30 Hz timer. The `xeintelfb_vbl` path answers with a 60 Hz timer that reads the
-  panel's scanline and aims at the next vertical blank. It is not the display's vblank
-  interrupt. It keeps count with the panel (183 ticks for 183 panel frames in 3 s) but runs
-  about 1 ms after the blank starts, and when it reads the same line twice it falls back to a
-  fixed period. Driver-side arming
-  (`xegfx_autoarm`) brings the accelerator pipe up on every boot without a race.
+- **Refresh source.** The early scanline timer counted 183 ticks for 183 panel
+  frames over three seconds. A later interrupt-mode trial counted 2,284 ticks
+  for 2,284 hardware interrupts. Record interrupt, timer and latched frame
+  counts separately, including across power transitions. Neither tick count
+  measures how many different images appeared on the panel.
 - **Boot-framebuffer memory.** `AnathemaFBMem` (drivers submodule) publishes exactly the
   console's `pitch × height` (36864000 bytes for 3840 × 2400), bounded to the P1 Intel
   device — no fixed over-allocation and nothing on the NVIDIA dGPU.
@@ -50,7 +48,7 @@ panel (hard line §2.4).
   direct parent, causing a use-after-free panic in the GPU stack at boot; the
   inherited-vtable-slot fix resolves it.
 
-Boot args for the graphics stack (loader standing set): `xegfx_stage=7`,
+Early private graphics test arguments: `xegfx_stage=7`,
 `debug.nvaccel_iop=1`, `debug.xegfx_agdc_k5=1`, `debug.xegfx_agdc=1`,
 `xegfx.nvram_trace=0`, `lynx_nodgpu=1`, `xegfx_autoarm=1`, `xeintelfb_vbl=1`.
 
@@ -61,8 +59,8 @@ Boot args for the graphics stack (loader standing set): `xegfx_stage=7`,
 2. **✅ WindowServer brings up the Metal device.** The Metal driver + ANV userspace give
    WindowServer a real Metal device on `7d55`; GPU submissions are logged.
 3. **✅ GPU-composited desktop.** WindowServer's composite runs on the iGPU
-   (CompositorMetal), reached hands-off and stable; the Metal check passes 16/16.
-4. **✅ Native page flips (2026-12-29).** The panel scans finished frames out of
+   (CompositorMetal). The Metal check passed 16/16.
+4. **Native page flips (2026-12-29).** The panel scans frames out of
    WindowServer's own surfaces; steady redraw avoided the CPU copy. Each surface is mapped
    once and a frame only changes the plane address. Two boots, the second with flips on from the start
    (boot argument `xezcflip=1`): Metal check 16/16 both times, 0 late flips, 1 frame copied
@@ -80,9 +78,11 @@ Boot args for the graphics stack (loader standing set): `xegfx_stage=7`,
    count is separate, and neither one is a measurement of the panel. On the boot checked on
    2026-12-29, 782 of 783 frames were flips and 1 was copied at startup.
 
-   *Open:* a frame waits up to 100 ms for the GPU to finish it. After that it is shown anyway,
-   finished or not. This happened 0 to 3 times per boot. An unfinished frame must be held back
-   instead.
+   The early build could show an unfinished frame after a 100 ms wait.
+   Later private tests held delayed frames and injected command failures.
+   Repeat with actual delayed GPU work, a failed intermediate surface and
+   display teardown. Check pixels, latch order, continued progress and the
+   lifetime of the previous buffer. Count every successful non-flip separately.
 
 5. **🟡 Physical panel cadence.** Out-of-band video captures the framebuffer, not the glass.
    Confirming the 60 Hz link reaches the panel smoothly needs a camera on the physical
@@ -90,12 +90,20 @@ Boot args for the graphics stack (loader standing set): `xegfx_stage=7`,
 
 ## Remainder
 
-- **Reproducibility.** The private stack is pinned and boots reproducibly, but it is an
-  external dependency; keep its revisions and artifact hashes in the private test record,
-  and keep the submission branches free of its source and of any Apple binaries, local
-  graphics patches or firmware blobs (hard line §2.2).
-- **Sustained 60 Hz.** Flips reach about 58 frames/s in the refresh-locked redraw test. The copy
-  was not the main limit; where the remaining frames go has not been measured.
+- **Reproducibility.** Rebuild and identify each dependency including the
+  loaded Metal plugin, translator and Mesa driver. Keep private source,
+  patches, binaries and firmware outside both repositories. The faster
+  loader exposed a boot race in an older external driver. Its framebuffer
+  timer ran before the GPU lock was ready.
+- **Sustained presentation.** One redraw run latched 3,541 frames in 3,645
+  periods, with 104 missed refreshes across 103 intervals. Early rates
+  used a clock that ran about 0.9% slow. Repeat for 100,000 frames with
+  the corrected clock. Preserve the counters for missed refreshes, copies,
+  failed work and timer fallback together with the trace.
+- **Apps.** Verify the desktop, Dock and launcher with cold caches. Run a
+  browser, complex Core Animation, video, Metal compute and a 3D workload.
+  Record per-process GPU submissions and compare output against references.
+  Distinguish video decoding from GPU composition of decoded frames.
 - **GPU sleep support** (owner's decision, 2026-12-29: part of finishing graphics). Four steps:
   1. *GPU engine, done in a test build (2026-12-29).* On request the private driver holds new
      work, lets the GPU finish, suspends it, clears and rebuilds the graphics address table,

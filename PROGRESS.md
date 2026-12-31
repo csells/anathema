@@ -77,7 +77,15 @@ These were in the status table before. They have been tried in QEMU and on the m
 
 Newest first. One line per milestone, finding or fix, with the date. Link commits or pull requests where you can.
 
+### 2026-12-31
+
+- The P1 loader now keeps kernel map pages cached during early page mapping repair. On the test system 500 process starts took 1.4–2.2 s after the change, down from 7.3–12.8 s. A clean build reproduced the tested loader. The quicker boot exposed a startup race in an older private graphics driver. Test only with the matching driver that initializes the lock before the framebuffer timer can run.
+
 ### 2026-12-30
+
+- Corrected the P1 clock by preserving the measured 3072 MHz TSC rate through XNU's integer bus ratio. The old 3100 MHz estimate made elapsed time about 0.9% short. Earlier rates in [0002](specs/plans/0002-gpu-acceleration-lynx-meteor-lake.md) used that clock.
+- The Sensel trackpad attached but reported no contacts during physical movement and a press. A USB mouse moved the pointer. Built-in pointing and clicking remain broken.
+- The opt-in P1 USB trace matched both awake controllers and the shared power resources in [0007](specs/plans/0007-low-power-sleep.md). Neither controller was taken through D3.
 
 - `tools/devtools/install.sh` adds Apple's Command Line Tools 26.6 to an installed Anathema, after Apple's licence is shown and accepted, and sets up Homebrew if wanted. Tried in VMs on installed 0.1.4 and 0.1.5: C, C++ and Swift compile, git, make and python3 run, uninstall takes the tools away again. Homebrew doesn't run on 0.1.5 and older (its sandbox check fails there); with the newer AnathemaSandbox from `agent/drivers-020` it installed and built packages in a VM. These are programs made for macOS 26: the user adds them by choice, none of them is in the images, the releases or this repository. Not tried on a real PC yet
 

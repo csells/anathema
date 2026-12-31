@@ -1,6 +1,6 @@
 # 0007 — Lid, idle timeout and low-power sleep on the ThinkPad P1 Gen 7
 
-**Active · 2026-12-29** · macOS 27.3 (26C62), Core Ultra 7 165H.
+**Active · 2026-12-31** · macOS 27.3 (26C62), Core Ultra 7 165H.
 Track hardware results in [PROGRESS](../../PROGRESS.md) and keep the
 [repeatable P1 checks](../../tools/m27/p1/README.md) alongside the code.
 
@@ -187,7 +187,8 @@ IOPM acknowledgment alone cannot establish that a device is ready.
   delivery separately from the lid polling path. Preserve polling when
   notification setup fails.
 
-Both candidate builds passed offline checks. Physical validation is open.
+The awake P1 passed route inspection, wired transfers and USB keyboard input.
+Power transitions and wake delivery remain untested.
 AppleUSBXHCIPCI owns the controllers. Measure D3 and D0 across the actual
 driver transitions, coordinate shared wake resources, and restore the
 previous masks on cancellation. Never force PCI power states behind the
@@ -209,7 +210,10 @@ the evaluated packages by ACPI handle after the EC handler connects.
 Record the EC hub bit and the separate firmware D3C latch before any
 transition. The latch cannot prove physical power. Keep shared resources
 on until every owner has drained work and wake requirements are met.
-The resource checks still need a hardware boot.
+On the P1 the opt-in trace matched all seven D3C references and both
+controller power registers at offset 0x74. The control boot with tracing
+disabled exposed neither set of properties. Both captures were made
+while awake. A second capture spanning a real transition is still needed.
 
 ### Device dependencies for the wake test
 

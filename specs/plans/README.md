@@ -16,12 +16,12 @@ instance at a time, so the hardware test cycles serialize.
 
 | Plan | Purpose | Status |
 |---|---|---|
-| [0002 — GPU acceleration (Meteor Lake Xe-LPG)](0002-gpu-acceleration-lynx-meteor-lake.md) | Drive the integrated GPU (`8086:7d55`) to a GPU-composited Metal desktop. | Demonstrated + Metal 16/16; scanout, panel cadence and sleep open |
+| [0002 — GPU acceleration (Meteor Lake Xe-LPG)](0002-gpu-acceleration-lynx-meteor-lake.md) | Drive the integrated GPU (`8086:7d55`) to a GPU-composited Metal desktop. | Private driver demonstrated page flips and Metal 16/16. App coverage, cadence and sleep open |
 | [0003 — Real CPU power management (Meteor Lake)](0003-cpu-power-management-meteor-lake.md) | Native Intel HWP / Speed Shift + turbo on the Core Ultra 7 165H. | HWP enabled + validated 16/16; topology + resume-reapply open |
 | [0004 — Real Wi-Fi: Intel BE200 (Wi-Fi 7)](0004-wifi-intel-be200-lynx.md) | Bring up the real Wi-Fi card (`8086:272b`), retiring the USB dongle. | Attaches, firmware ALIVE; scan/associate open |
-| [0005 — Real trackpad: Sensel I2C-HID](0005-trackpad-i2c-hid-lynx.md) | The built-in `SNSL002D` precision touchpad. | Attaches fully; contact/gesture need physical presence |
+| [0005 — Real trackpad: Sensel I2C-HID](0005-trackpad-i2c-hid-lynx.md) | The built-in `SNSL002D` precision touchpad. | Attaches but reported no input during a physical test |
 | [0006 — Real sound: ALC287 + TI TAS2781](0006-audio-alc287-tas2781-lynx.md) | HDA + ALC287 for jack/mic, TAS2781 I2C amp for speakers. | Engines appear; playback/speakers/mic open |
-| [0007 — Lid, idle timeout and low-power sleep](0007-low-power-sleep.md) | Lid / idle-timeout suspend and resume via low-power S0 (the firmware offers no ACPI S3). | Active; EC/lid observation first |
+| [0007 — Lid, idle timeout and low-power sleep](0007-low-power-sleep.md) | Lid / idle-timeout suspend and resume via low-power S0 (the firmware offers no ACPI S3). | Lid transitions and display timeout observed. System suspend and wake open |
 
 ## Archived
 
