@@ -58,8 +58,8 @@ Apple's signature on each package is checked before anything is unpacked.
 Intel systems, and will remove the ability to run Homebrew on Intel systems in or after September 2027". On 30 December 2026
 1,106 formulae have a ready-made package for every system and 2,940 one for Intel; for 4,598 there is none, and brew builds
 them here (counted that day in Homebrew's own list, <https://formulae.brew.sh/api/formula.json>: the 8,644 formulae that are
-not disabled, by their bottle files; the two lists above are from the same count). Ready-made for example: jq, tree, htop. Built here: xz, ripgrep, openssl@3, python@3.14, cmake, git,
-node, ffmpeg, go, rust. The large ones take hours.
+not disabled, by their bottle files; the two lists above are from the same count). Ready-made for example: jq, tree, htop.
+Built here: xz, ripgrep, openssl@3, python@3.14, cmake, git, node, ffmpeg, go, rust. The large ones take hours.
 
 ## Undo
 
