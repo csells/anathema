@@ -76,6 +76,12 @@ These were in the status table before. They have been tried in QEMU and on the m
 
 Newest first. One line per milestone, finding or fix, with the date. Link commits or pull requests where you can.
 
+### 2026-12-31
+
+- [ThinkPad P1 Gen 7 platform tests](tools/m27/p1/README.md) with [drivers #25](https://github.com/summythq/anathema-drivers/pull/25). The scoped loader (`51cf9625`, Rust 1.99.1 on macOS) reproduced EFI SHA-256 prefix `b43e3d91` and reached `bsd_autoconf` in a Q35/Haswell boot fixture. A Fedora build of the same loader sources produced `cd8e4230`. The difference is unresolved.
+- Earlier development builds on a 165H (26C62, KDK 26C60, `xnosmt`, `anxhwp=2`, `lynx_nodgpu=1`) reached Finder with 16 HWP readbacks, USB HID and verified RTL8153 traffic. The system image, trust cache and private graphics came from the test installation. Those runs predate the reduced driver set. No accelerated graphics or system sleep claim for this change.
+- The test installation used security exceptions including `ipc_control_port_options=0`, skipped MDS/TAA setup and a graphics shader-cache UID exception. Earlier changes to keystore and ACM checks were reported but their current status is unconfirmed. The platform changes add no security exceptions.
+
 ### 2026-12-30
 
 - `tools/devtools/install.sh` adds Apple's Command Line Tools 26.6 to an installed Anathema, after Apple's licence is shown and accepted, and sets up Homebrew if wanted. Tried in VMs on installed 0.1.4 and 0.1.5: C, C++ and Swift compile, git, make and python3 run, uninstall takes the tools away again. Homebrew doesn't run on 0.1.5 and older (its sandbox check fails there); with the newer AnathemaSandbox from `agent/drivers-020` it installed and built packages in a VM. These are programs made for macOS 26: the user adds them by choice, none of them is in the images, the releases or this repository. Not tried on a real PC yet
