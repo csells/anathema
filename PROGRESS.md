@@ -79,6 +79,8 @@ Newest first. One line per milestone, finding or fix, with the date. Link commit
 
 ### 2026-12-31
 
+- The P1 booted a loader and drivers built from clean exports of `82eedc59` and `88299f91` with four private graphics kexts and the existing system image. First tested the rebuilt collection, then changed only `xcp3.bin` to the repository asset. Both reached Finder with 16 HWP readbacks, USB input and verified wired transfers. The Mac-built EFI matched the running loader. The Fedora build differed and was not booted. [Build and test procedure](tools/m27/p1/README.md).
+- On both boots the 16-frame Metal probe and 616 framebuffer fetch cases passed before and after display wake with no GPU timeouts. With strict presentation and vblank interrupts enabled, two 20-second redraws averaged 56.9 and 57.1 flips/s against 60.1 interrupts/s. App acceleration, physical cadence and system suspend remain open. The amplifier driver still needs firmware to exercise its I²C transfers.
 - The P1 loader now keeps kernel map pages cached during early page mapping repair. On the test system 500 process starts took 1.4–2.2 s after the change, down from 7.3–12.8 s. A clean build reproduced the tested loader. The quicker boot exposed a startup race in an older private graphics driver. Test only with the matching driver that initializes the lock before the framebuffer timer can run.
 
 ### 2026-12-30

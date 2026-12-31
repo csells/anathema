@@ -29,7 +29,10 @@ Export the parent revision and the exact commit recorded by
 `git ls-tree HEAD tools/m27/kext` separately. An archive of the parent
 alone omits the driver sources. Record the Rust and Clang versions, SDK,
 kernel, collection inputs and all active bundle executable and plist hashes.
-Build the loader with `tools/build-loader.sh --locked`.
+Build the loader with `tools/build-loader.sh --locked`. On revision
+`82eedc59` with Rust 1.99.1, the Mac build reproduced the tested EFI
+(`b43e3d91`, SHA-256 prefix). The Fedora build produced `cd8e4230`.
+Record the build host until the difference is explained.
 
 For the portable driver comparison export `LC_ALL=C` before the build.
 The shell expands `obj/*.o` in locale order. The same 178 ACPI objects
@@ -44,6 +47,13 @@ corresponding Anathema drivers.
 
 Rebuild consumers of shared headers together. In particular, the amplifier
 and touch drivers both compile the I²C transfer routine.
+
+The comparison reused the installed AMFI trust cache as a build input,
+the private graphics stack and the existing system image. Of the 19 linked
+Anathema bundles, 18 matched the previous collection and only the amplifier
+driver changed. The trackpad bundle contains a matching personality only.
+The second boot used the repository's `xcp3.bin` from
+`crates/anathema-setup/assets`. The first retained the older installed copy.
 
 The test collection embedded only `iwlwifi-gl-c0-fm-c0-90.ucode` and
 `iwlwifi-gl-c0-fm-c0.pnvm` in the Intel driver. For a direct driver
