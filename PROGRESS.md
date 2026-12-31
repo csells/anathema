@@ -53,7 +53,7 @@ What people told us, as listed on the website's [PC page](https://anathema.summy
 - Gigabyte B550 board: the built-in 2.5 Gbit Ethernet worked only with a test driver that is not in the download yet.
 - Dell XPS 8700: the picture stays at 800 by 600.
 - Ryzen 3 4100: needs Resize BAR and Above 4G Decoding off.
-- Ryzen 5 5500 with RTX 3050: Safari's Adaptive Dark Mode froze the picture.
+- Ryzen 5 5500 with RTX 3050: Safari's Adaptive Dark Mode froze the picture. Fixed in 0.1.4.
 - HP laptop from 2017 and ThinkPad T14s: the built-in keyboard and touchpad don't work, USB ones do.
 - MacBook Pro 2019: needs a changed loader, the download as it is does not do it.
 
@@ -76,6 +76,10 @@ These were in the status table before. They have been tried in QEMU and on the m
 ## Log
 
 Newest first. One line per milestone, finding or fix, with the date. Link commits or pull requests where you can.
+
+### 2026-12-30
+
+- `tools/devtools/install.sh` adds Apple's Command Line Tools 26.6 to an installed Anathema, after Apple's licence is shown and accepted, and sets up Homebrew if wanted. Tried in VMs on installed 0.1.4 and 0.1.5: C, C++ and Swift compile, git, make and python3 run, uninstall takes the tools away again. Homebrew doesn't run on 0.1.5 and older (its sandbox check fails there); with the newer AnathemaSandbox from `agent/drivers-020` it installed and built packages in a VM. These are programs made for macOS 26: the user adds them by choice, none of them is in the images, the releases or this repository. Not tried on a real PC yet
 
 ### 2026-12-29
 
