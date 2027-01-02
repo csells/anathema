@@ -272,8 +272,8 @@ After confirming the sensor, use `M27_LID=policy` for a separate boot and
 `--lid-mode policy` to check the selected personality. Record the actual
 `anlid_sleep` argument. Setting it to zero suppresses root sleep requests.
 Check the independent root-domain events and display state. Even matching
-lid counters do not establish system suspend. Follow
-[plan 0007](../../../specs/plans/0007-low-power-sleep.md) for the remaining checks.
+lid counters do not establish system suspend. Continue with the
+[system sleep prerequisites](#system-sleep-prerequisites).
 
 ### Internal display identification
 
